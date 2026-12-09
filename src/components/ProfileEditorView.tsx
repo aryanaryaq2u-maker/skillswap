@@ -1,0 +1,531 @@
+import { Plus, Sparkles, Trash2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { AVAILABILITY_SLOTS, SKILL_CATEGORIES } from '../data/seedData';
+import type {
+  LocationVisibility,
+  ProficiencyLevel,
+  SessionFormat,
+  SkillCategory,
+  SkillItem,
+  UserProfile,
+} from '../types/skillswap';
+import { computeProfileCompletion } from '../utils/matching';
+import { Avatar } from './Avatar';
+
+interface ProfileEditorViewProps {
+  activeUser: UserProfile;
+  onSave: (profile: UserProfile) => void;
+}
+
+const EDITABLE_CATEGORIES = SKILL_CATEGORIES.filter(
+  (c): c is Exclude<SkillCategory, 'All Skills'> => c !== 'All Skills'
+);
+
+export function ProfileEditorView({ activeUser, onSave }: ProfileEditorViewProps) {
+  const [form, setForm] = useState<UserProfile>(activeUser);
+  const [newTeachName, setNewTeachName] = useState('');
+  const [newTeachCategory, setNewTeachCategory] =
+    useState<Exclude<SkillCategory, 'All Skills'>>('Coding');
+  const [newTeachLevel, setNewTeachLevel] = useState<ProficiencyLevel>('Intermediate');
+
+  const [newLearnName, setNewLearnName] = useState('');
+  const [newLearnCategory, setNewLearnCategory] =
+    useState<Exclude<SkillCategory, 'All Skills'>>('Design');
+  const [newLearnLevel, setNewLearnLevel] = useState<ProficiencyLevel>('Beginner');
+
+  const [languageDraft, setLanguageDraft] = useState('');
+  const [aiBioLoading, setAiBioLoading] = useState(false);
+  const [aiBioError, setAiBioError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setForm(activeUser);
+  }, [activeUser]);
+
+  const liveCompletion = computeProfileCompletion(form);
+
+  const addTeachSkill = () => {
+    const trimmed = newTeachName.trim();
+    if (!trimmed) return;
+    if (form.teachingSkills.some((s) => s.name.toLowerCase() === trimmed.toLowerCase())) return;
+    const item: SkillItem = {
+      name: trimmed,
+      category: newTeachCategory,
+      level: newTeachLevel,
+    };
+    setForm((prev) => ({
+      ...prev,
+      teachingSkills: [...prev.teachingSkills, item],
+    }));
+    setNewTeachName('');
+  };
+
+  const addLearnSkill = () => {
+    const trimmed = newLearnName.trim();
+    if (!trimmed) return;
+    if (form.learningSkills.some((s) => s.name.toLowerCase() === trimmed.toLowerCase())) return;
+    const item: SkillItem = {
+      name: trimmed,
+      category: newLearnCategory,
+      level: newLearnLevel,
+    };
+    setForm((prev) => ({
+      ...prev,
+      learningSkills: [...prev.learningSkills, item],
+    }));
+    setNewLearnName('');
+  };
+
+  const toggleAvailability = (slot: string) => {
+    setForm((prev) => ({
+      ...prev,
+      availability: prev.availability.includes(slot)
+        ? prev.availability.filter((s) => s !== slot)
+        : [...prev.availability, slot],
+    }));
+  };
+
+  const toggleFormat = (fmt: SessionFormat) => {
+    setForm((prev) => {
+      const exists = prev.sessionFormats.includes(fmt);
+      const next = exists
+        ? prev.sessionFormats.filter((f) => f !== fmt)
+        : [...prev.sessionFormats, fmt];
+      return { ...prev, sessionFormats: next.length > 0 ? next : [fmt] };
+    });
+  };
+
+  const addLanguage = () => {
+    const lang = languageDraft.trim();
+    if (!lang || form.languages.includes(lang)) return;
+    setForm((prev) => ({ ...prev, languages: [...prev.languages, lang] }));
+    setLanguageDraft('');
+  };
+
+  const handleAiPolishBio = async () => {
+    setAiBioLoading(true);
+    setAiBioError(null);
+    try {
+      const resp = await fetch('/api/ai/bio', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          profileDetails: {
+            displayName: form.displayName,
+            teachingSkills: form.teachingSkills.map((s) => `${s.name} (${s.level})`),
+            learningSkills: form.learningSkills.map((s) => s.name),
+            preferredStyle: form.preferredStyle,
+            learningGoals: form.learningGoals,
+          },
+        }),
+      });
+      if (!resp.ok) throw new Error('AI bio service unavailable');
+      const json = (await resp.json()) as { bio?: string };
+      if (json.bio) {
+        setForm((prev) => ({ ...prev, bio: json.bio! }));
+      }
+    } catch {
+      setAiBioError('AI bio rewrite unavailable right now — you can edit your bio directly.');
+    } finally {
+      setAiBioLoading(false);
+    }
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    onSave(form);
+  };
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-6 max-w-4xl">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-white">Your Skill Profile</h1>
+          <p className="text-sm text-slate-400">
+            Keep your teaching and learning skills updated for stronger reciprocal matches.
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-white/10 bg-[#121833] px-4 py-3 min-w-[220px]">
+          <div className="flex items-center justify-between text-xs mb-1.5">
+            <span className="text-slate-300 font-medium">Profile completeness</span>
+            <span className="font-semibold text-violet-300 tabular-nums">{liveCompletion}%</span>
+          </div>
+          <div className="h-2 w-full rounded-full bg-white/10 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-violet-600 to-emerald-400 transition-all"
+              style={{ width: `${liveCompletion}%` }}
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Basic Info */}
+      <section className="rounded-2xl border border-white/[0.08] bg-[#121833] p-5 space-y-4">
+        <div className="flex flex-wrap items-center gap-4">
+          <Avatar
+            name={form.displayName}
+            src={form.photoURL}
+            size="lg"
+            availableNow={form.availableNow}
+          />
+          <div className="flex-1 min-w-[220px] grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="prof-name" className="block text-xs text-slate-400 mb-1">
+                Display Name
+              </label>
+              <input
+                id="prof-name"
+                type="text"
+                required
+                value={form.displayName}
+                onChange={(e) => setForm((p) => ({ ...p, displayName: e.target.value }))}
+                placeholder="John Doe"
+                className="w-full min-h-[40px] rounded-xl border border-white/10 bg-[#090D1E] px-3 text-sm text-white placeholder:text-slate-500"
+              />
+            </div>
+            <div>
+              <label htmlFor="prof-location" className="block text-xs text-slate-400 mb-1">
+                City / Approximate Area
+              </label>
+              <input
+                id="prof-location"
+                type="text"
+                value={form.locationLabel}
+                onChange={(e) => setForm((p) => ({ ...p, locationLabel: e.target.value }))}
+                placeholder="e.g., New York, NY"
+                className="w-full min-h-[40px] rounded-xl border border-white/10 bg-[#090D1E] px-3 text-sm text-white placeholder:text-slate-500"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label htmlFor="prof-vis" className="block text-xs text-slate-400 mb-1">
+              Location Visibility
+            </label>
+            <select
+              id="prof-vis"
+              value={form.locationVisibility}
+              onChange={(e) =>
+                setForm((p) => ({
+                  ...p,
+                  locationVisibility: e.target.value as LocationVisibility,
+                }))
+              }
+              className="w-full min-h-[40px] rounded-xl border border-white/10 bg-[#090D1E] px-3 text-sm text-white"
+            >
+              <option value="city">Show city & approximate distance</option>
+              <option value="region">Show region only</option>
+              <option value="hidden">Hide location (online only)</option>
+            </select>
+          </div>
+          <div className="flex items-end pb-1">
+            <label className="flex items-center gap-2.5 text-sm text-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={form.availableNow}
+                onChange={(e) => setForm((p) => ({ ...p, availableNow: e.target.checked }))}
+                className="h-4 w-4 rounded border-white/20 bg-[#090D1E] text-violet-600"
+              />
+              <span>Show as Available Now in Discover</span>
+            </label>
+          </div>
+        </div>
+
+        <div>
+          <div className="flex items-center justify-between mb-1">
+            <label htmlFor="prof-bio" className="text-xs text-slate-400">
+              Short Bio (2–3 sentences)
+            </label>
+            <button
+              type="button"
+              onClick={handleAiPolishBio}
+              disabled={aiBioLoading}
+              className="inline-flex items-center gap-1 text-xs font-medium text-violet-300 hover:text-violet-200 disabled:opacity-60"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>{aiBioLoading ? 'Rewriting...' : 'Polish bio with AI'}</span>
+            </button>
+          </div>
+          <textarea
+            id="prof-bio"
+            rows={3}
+            value={form.bio}
+            onChange={(e) => setForm((p) => ({ ...p, bio: e.target.value }))}
+            placeholder="Write 2–3 sentences about what you can teach and what you want to learn..."
+            className="w-full rounded-xl border border-white/10 bg-[#090D1E] p-3 text-sm text-white placeholder:text-slate-500"
+          />
+          {aiBioError && <p className="mt-1 text-xs text-amber-300">{aiBioError}</p>}
+        </div>
+      </section>
+
+      {/* Skills I Can Teach & Skills I Want to Learn */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <section className="rounded-2xl border border-white/[0.08] bg-[#121833] p-5 space-y-3">
+          <h2 className="font-display text-base font-semibold text-white">Skills I Can Teach</h2>
+          <ul className="space-y-2">
+            {form.teachingSkills.map((skill) => (
+              <li
+                key={skill.name}
+                className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-[#0D132B] px-3 py-2 text-xs"
+              >
+                <span className="text-white font-medium">
+                  {skill.name} · <span className="text-violet-300">{skill.level}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setForm((p) => ({
+                      ...p,
+                      teachingSkills: p.teachingSkills.filter((s) => s.name !== skill.name),
+                    }))
+                  }
+                  aria-label={`Remove teaching skill ${skill.name}`}
+                  className="text-slate-400 hover:text-rose-400"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </li>
+            ))}
+          </ul>
+
+          <div className="grid grid-cols-1 gap-2 pt-2 border-t border-white/[0.06]">
+            <input
+              type="text"
+              value={newTeachName}
+              onChange={(e) => setNewTeachName(e.target.value)}
+              placeholder="e.g., Skill you can teach"
+              aria-label="New teaching skill name"
+              className="rounded-xl border border-white/10 bg-[#090D1E] px-3 py-2 text-xs text-white placeholder:text-slate-500"
+            />
+            <div className="flex gap-2">
+              <select
+                aria-label="Teaching skill category"
+                value={newTeachCategory}
+                onChange={(e) =>
+                  setNewTeachCategory(e.target.value as Exclude<SkillCategory, 'All Skills'>)
+                }
+                className="flex-1 rounded-xl border border-white/10 bg-[#090D1E] px-2.5 py-2 text-xs text-white"
+              >
+                {EDITABLE_CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Teaching proficiency level"
+                value={newTeachLevel}
+                onChange={(e) => setNewTeachLevel(e.target.value as ProficiencyLevel)}
+                className="flex-1 rounded-xl border border-white/10 bg-[#090D1E] px-2.5 py-2 text-xs text-white"
+              >
+                <option value="Beginner">Beginner</option>
+                <option value="Intermediate">Intermediate</option>
+                <option value="Advanced">Advanced</option>
+              </select>
+              <button
+                type="button"
+                onClick={addTeachSkill}
+                aria-label="Add teaching skill"
+                className="flex items-center gap-1 rounded-xl bg-violet-600 px-3 text-xs font-semibold text-white hover:bg-violet-500"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Add</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section className="rounded-2xl border border-white/[0.08] bg-[#121833] p-5 space-y-3">
+          <h2 className="font-display text-base font-semibold text-white">Skills I Want to Learn</h2>
+          <ul className="space-y-2">
+            {form.learningSkills.map((skill) => (
+              <li
+                key={skill.name}
+                className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-[#0D132B] px-3 py-2 text-xs"
+              >
+                <span className="text-white font-medium">
+                  {skill.name} · <span className="text-emerald-300">{skill.level}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setForm((p) => ({
+                      ...p,
+                      learningSkills: p.learningSkills.filter((s) => s.name !== skill.name),
+                    }))
+                  }
+                  aria-label={`Remove learning skill ${skill.name}`}
+                  className="text-slate-400 hover:text-rose-400"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </li>
+            ))}
+          </ul>
+
+          <div className="grid grid-cols-1 gap-2 pt-2 border-t border-white/[0.06]">
+            <input
+              type="text"
+              value={newLearnName}
+              onChange={(e) => setNewLearnName(e.target.value)}
+              placeholder="e.g., Skill you want to learn"
+              aria-label="New learning skill name"
+              className="rounded-xl border border-white/10 bg-[#090D1E] px-3 py-2 text-xs text-white placeholder:text-slate-500"
+            />
+            <div className="flex gap-2">
+              <select
+                aria-label="Learning skill category"
+                value={newLearnCategory}
+                onChange={(e) =>
+                  setNewLearnCategory(e.target.value as Exclude<SkillCategory, 'All Skills'>)
+                }
+                className="flex-1 rounded-xl border border-white/10 bg-[#090D1E] px-2.5 py-2 text-xs text-white"
+              >
+                {EDITABLE_CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Current learning level"
+                value={newLearnLevel}
+                onChange={(e) => setNewLearnLevel(e.target.value as ProficiencyLevel)}
+                className="flex-1 rounded-xl border border-white/10 bg-[#090D1E] px-2.5 py-2 text-xs text-white"
+              >
+                <option value="Beginner">Beginner</option>
+                <option value="Intermediate">Intermediate</option>
+                <option value="Advanced">Advanced</option>
+              </select>
+              <button
+                type="button"
+                onClick={addLearnSkill}
+                aria-label="Add learning skill"
+                className="flex items-center gap-1 rounded-xl bg-violet-600 px-3 text-xs font-semibold text-white hover:bg-violet-500"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Add</span>
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      {/* Availability, Formats & Languages */}
+      <section className="rounded-2xl border border-white/[0.08] bg-[#121833] p-5 space-y-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-slate-300">Weekly Availability</p>
+            <div className="flex flex-wrap gap-2">
+              {AVAILABILITY_SLOTS.map((slot) => {
+                const active = form.availability.includes(slot);
+                return (
+                  <button
+                    key={slot}
+                    type="button"
+                    onClick={() => toggleAvailability(slot)}
+                    className={`min-h-[34px] rounded-lg border px-3 text-xs font-medium transition-colors ${
+                      active
+                        ? 'border-violet-500/60 bg-violet-600/25 text-white'
+                        : 'border-white/10 bg-[#090D1E] text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {slot}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            <div>
+              <p className="text-xs font-medium text-slate-300 mb-2">Session Formats</p>
+              <div className="flex gap-2">
+                {(['online', 'in-person'] as SessionFormat[]).map((fmt) => {
+                  const active = form.sessionFormats.includes(fmt);
+                  return (
+                    <button
+                      key={fmt}
+                      type="button"
+                      onClick={() => toggleFormat(fmt)}
+                      className={`min-h-[36px] rounded-lg border px-4 text-xs font-medium capitalize ${
+                        active
+                          ? 'border-violet-500/60 bg-violet-600/25 text-white'
+                          : 'border-white/10 bg-[#090D1E] text-slate-400'
+                      }`}
+                    >
+                      {fmt}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <p className="text-xs font-medium text-slate-300 mb-1.5">
+                Languages ({form.languages.length > 0 ? form.languages.join(', ') : 'None added yet'})
+              </p>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={languageDraft}
+                  onChange={(e) => setLanguageDraft(e.target.value)}
+                  placeholder="e.g., English"
+                  aria-label="Add language"
+                  className="flex-1 rounded-xl border border-white/10 bg-[#090D1E] px-3 py-2 text-xs text-white placeholder:text-slate-500"
+                />
+                <button
+                  type="button"
+                  onClick={addLanguage}
+                  className="rounded-xl border border-white/15 bg-white/[0.05] px-3 text-xs font-medium text-white"
+                >
+                  Add
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-white/[0.06]">
+          <div>
+            <label htmlFor="prof-style" className="block text-xs text-slate-400 mb-1">
+              Preferred Teaching Style
+            </label>
+            <input
+              id="prof-style"
+              type="text"
+              value={form.preferredStyle}
+              onChange={(e) => setForm((p) => ({ ...p, preferredStyle: e.target.value }))}
+              placeholder="e.g., Step-by-step practice sessions"
+              className="w-full min-h-[40px] rounded-xl border border-white/10 bg-[#090D1E] px-3 text-xs text-white placeholder:text-slate-500"
+            />
+          </div>
+          <div>
+            <label htmlFor="prof-goals" className="block text-xs text-slate-400 mb-1">
+              Current Learning Goal
+            </label>
+            <input
+              id="prof-goals"
+              type="text"
+              value={form.learningGoals}
+              onChange={(e) => setForm((p) => ({ ...p, learningGoals: e.target.value }))}
+              placeholder="e.g., Build a small starter project"
+              className="w-full min-h-[40px] rounded-xl border border-white/10 bg-[#090D1E] px-3 text-xs text-white placeholder:text-slate-500"
+            />
+          </div>
+        </div>
+      </section>
+
+      <div className="flex justify-end">
+        <button
+          type="submit"
+          className="min-h-[44px] rounded-full bg-gradient-to-r from-violet-600 to-indigo-600 px-7 text-sm font-semibold text-white shadow-md shadow-violet-950/50 hover:from-violet-500 hover:to-indigo-500"
+        >
+          Save Profile Changes
+        </button>
+      </div>
+    </form>
+  );
+}

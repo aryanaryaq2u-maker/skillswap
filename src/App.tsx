@@ -1,0 +1,309 @@
+import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { BookmarksView, ChallengesView } from './components/BookmarksChallengesViews';
+import { DiscoverView } from './components/DiscoverView';
+import { ExchangeBuilderModal } from './components/ExchangeBuilderModal';
+import { MessagesView } from './components/MessagesView';
+import { MobileNav } from './components/MobileNav';
+import { ProfileDetailModal } from './components/ProfileDetailModal';
+import { ProfileEditorView } from './components/ProfileEditorView';
+import { RoadmapView } from './components/RoadmapView';
+import { ScheduleView } from './components/ScheduleView';
+import { SettingsView } from './components/SettingsView';
+import { Sidebar } from './components/Sidebar';
+import { SupabaseModal } from './components/SupabaseModal';
+import { TradesView } from './components/TradesView';
+import { SKILL_CATEGORIES } from './data/seedData';
+import { useSkillSwapState } from './hooks/useSkillSwapState';
+import type { AppView, SkillCategory, UserProfile } from './types/skillswap';
+
+export default function App() {
+  const store = useSkillSwapState();
+
+  const [activeView, setActiveView] = useState<AppView>('discover');
+  const [selectedCategory, setSelectedCategory] = useState<SkillCategory>('All Skills');
+  const [inspectedProfile, setInspectedProfile] = useState<UserProfile | null>(null);
+  const [exchangePartner, setExchangePartner] = useState<UserProfile | null>(null);
+  const [exchangeOpen, setExchangeOpen] = useState(false);
+  const [sqlModalOpen, setSqlModalOpen] = useState(false);
+  const [focusedTradeId, setFocusedTradeId] = useState<string | null>(null);
+
+  const categoryCounts = useMemo(() => {
+    const others = store.profiles.filter(
+      (p) => p.id !== store.activeUser.id && !store.activeBlockedIds.includes(p.id)
+    );
+    const counts = {} as Record<SkillCategory, number>;
+    for (const cat of SKILL_CATEGORIES) {
+      if (cat === 'All Skills') {
+        counts[cat] = others.length;
+      } else {
+        counts[cat] = others.filter(
+          (p) =>
+            p.teachingSkills.some(
+              (s) => s.category === cat || s.name.toLowerCase().includes(cat.toLowerCase())
+            ) ||
+            p.learningSkills.some(
+              (s) => s.category === cat || s.name.toLowerCase().includes(cat.toLowerCase())
+            )
+        ).length;
+      }
+    }
+    return counts;
+  }, [store.profiles, store.activeUser.id, store.activeBlockedIds]);
+
+  const pendingTradesCount = useMemo(
+    () =>
+      store.trades.filter(
+        (t) =>
+          (t.recipientId === store.activeUser.id && t.status === 'pending') ||
+          (t.requesterId === store.activeUser.id && t.status === 'countered')
+      ).length,
+    [store.trades, store.activeUser.id]
+  );
+
+  const unreadMessagesCount = useMemo(
+    () =>
+      store.messages.filter(
+        (m) =>
+          m.senderId !== store.activeUser.id &&
+          !m.readBy.includes(store.activeUser.id) &&
+          store.conversations.some(
+            (c) => c.id === m.conversationId && c.participantIds.includes(store.activeUser.id)
+          )
+      ).length,
+    [store.messages, store.conversations, store.activeUser.id]
+  );
+
+  const openQuickTrade = (partner?: UserProfile) => {
+    setExchangePartner(partner ?? null);
+    setExchangeOpen(true);
+  };
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-[#090D1E] via-[#0C1127] to-[#111633] text-slate-100 flex flex-col md:flex-row">
+      {/* Desktop Left Sidebar */}
+      <Sidebar
+        activeView={activeView}
+        onSelectView={setActiveView}
+        selectedCategory={selectedCategory}
+        onSelectCategory={setSelectedCategory}
+        categoryCounts={categoryCounts}
+        pendingTradesCount={pendingTradesCount}
+        unreadMessagesCount={unreadMessagesCount}
+        activeUser={store.activeUser}
+        authUserEmail={store.authUserEmail}
+        onOpenSqlModal={() => setSqlModalOpen(true)}
+      />
+
+      {/* Mobile Header + Social-Style Bottom Navigation Bar */}
+      <MobileNav
+        activeView={activeView}
+        onSelectView={setActiveView}
+        onOpenQuickTrade={() => openQuickTrade()}
+        onOpenSqlModal={() => setSqlModalOpen(true)}
+        pendingTradesCount={pendingTradesCount}
+        unreadMessagesCount={unreadMessagesCount}
+        activeUser={store.activeUser}
+        authUserEmail={store.authUserEmail}
+      />
+
+      {/* Main Content Area (padded bottom on mobile for fixed bottom nav) */}
+      <main className="flex-1 min-w-0 px-4 py-5 sm:px-6 lg:px-8 pb-24 md:pb-8 overflow-x-hidden">
+        <div className="mx-auto max-w-[1220px]">
+          {activeView === 'discover' && (
+            <DiscoverView
+              activeUser={store.activeUser}
+              profiles={store.profiles}
+              selectedCategory={selectedCategory}
+              onSelectCategory={setSelectedCategory}
+              bookmarkedIds={store.activeBookmarks}
+              blockedIds={store.activeBlockedIds}
+              onToggleBookmark={store.toggleBookmark}
+              onOpenProfile={(p) => setInspectedProfile(p)}
+              onQuickTrade={(p) => openQuickTrade(p)}
+              onOpenProfileEditor={() => setActiveView('profile')}
+              onOpenSettings={() => setActiveView('settings')}
+              pendingNotificationsCount={pendingTradesCount}
+              onOpenTrades={() => setActiveView('trades')}
+            />
+          )}
+
+          {activeView === 'trades' && (
+            <TradesView
+              activeUser={store.activeUser}
+              profiles={store.profiles}
+              trades={store.trades}
+              reviews={store.reviews}
+              onUpdateStatus={store.updateTradeStatus}
+              onIncrementProgress={store.incrementTradeProgress}
+              onOpenChat={(tradeId) => {
+                setFocusedTradeId(tradeId);
+                setActiveView('messages');
+              }}
+              onOpenSchedule={(tradeId) => {
+                setFocusedTradeId(tradeId);
+                setActiveView('schedule');
+              }}
+              onSubmitReview={store.submitReview}
+              onBrowseDiscover={() => setActiveView('discover')}
+            />
+          )}
+
+          {activeView === 'messages' && (
+            <MessagesView
+              activeUser={store.activeUser}
+              profiles={store.profiles}
+              trades={store.trades}
+              conversations={store.conversations}
+              messages={store.messages}
+              initialTradeId={focusedTradeId}
+              onSendMessage={store.sendMessage}
+              onProposeSession={store.proposeSession}
+            />
+          )}
+
+          {activeView === 'schedule' && (
+            <ScheduleView
+              activeUser={store.activeUser}
+              profiles={store.profiles}
+              trades={store.trades}
+              sessions={store.sessions}
+              initialTradeId={focusedTradeId}
+              onProposeSession={store.proposeSession}
+              onUpdateSessionStatus={store.updateSessionStatus}
+            />
+          )}
+
+          {activeView === 'roadmap' && (
+            <RoadmapView
+              activeUser={store.activeUser}
+              roadmaps={store.roadmaps}
+              onGenerateRoadmap={store.generateRoadmap}
+              onUpdateRoadmap={store.updateRoadmap}
+            />
+          )}
+
+          {activeView === 'bookmarks' && (
+            <BookmarksView
+              profiles={store.profiles}
+              bookmarkedIds={store.activeBookmarks}
+              onToggleBookmark={store.toggleBookmark}
+              onOpenProfile={(p) => setInspectedProfile(p)}
+              onQuickTrade={(p) => openQuickTrade(p)}
+              onBrowseDiscover={() => setActiveView('discover')}
+            />
+          )}
+
+          {activeView === 'challenges' && (
+            <ChallengesView
+              activeUser={store.activeUser}
+              challenges={store.challenges}
+              entries={store.challengeEntries}
+              onCreateChallenge={store.createChallenge}
+              onSubmitEntry={store.submitChallengeEntry}
+            />
+          )}
+
+          {activeView === 'profile' && (
+            <ProfileEditorView
+              activeUser={store.activeUser}
+              onSave={store.updateProfile}
+            />
+          )}
+
+          {activeView === 'settings' && (
+            <SettingsView
+              activeUser={store.activeUser}
+              profiles={store.profiles}
+              blockedIds={store.activeBlockedIds}
+              reports={store.reports}
+              notificationPrefs={store.notificationPrefs}
+              supabaseConnected={store.supabaseConnected}
+              authUserEmail={store.authUserEmail}
+              onUpdatePrefs={store.updateNotificationPrefs}
+              onUnblockUser={store.toggleBlockUser}
+              onOpenSqlModal={() => setSqlModalOpen(true)}
+              onResetDemo={store.resetWorkspace}
+              onSignInSupabase={store.signInWithSupabase}
+              onSignOutSupabase={store.signOutSupabase}
+            />
+          )}
+        </div>
+      </main>
+
+      {/* Profile Detail Modal */}
+      {inspectedProfile && (
+        <ProfileDetailModal
+          profile={inspectedProfile}
+          activeUser={store.activeUser}
+          reviews={store.reviews}
+          allProfiles={store.profiles}
+          isBookmarked={store.activeBookmarks.includes(inspectedProfile.id)}
+          isBlocked={store.activeBlockedIds.includes(inspectedProfile.id)}
+          onClose={() => setInspectedProfile(null)}
+          onToggleBookmark={() => store.toggleBookmark(inspectedProfile.id)}
+          onRequestExchange={() => {
+            const target = inspectedProfile;
+            setInspectedProfile(null);
+            openQuickTrade(target);
+          }}
+          onToggleBlock={() => {
+            store.toggleBlockUser(inspectedProfile.id);
+            setInspectedProfile(null);
+          }}
+          onSubmitReport={(reason, details) =>
+            store.submitSafetyReport(inspectedProfile.id, reason, details)
+          }
+        />
+      )}
+
+      {/* Exchange Request Builder Modal */}
+      {exchangeOpen && (
+        <ExchangeBuilderModal
+          activeUser={store.activeUser}
+          candidates={store.profiles}
+          initialPartner={exchangePartner}
+          onClose={() => setExchangeOpen(false)}
+          onSubmit={async (payload) => {
+            await store.createExchangeRequest(payload);
+            setExchangeOpen(false);
+            setActiveView('trades');
+          }}
+        />
+      )}
+
+      {/* Supabase SQL Modal */}
+      {sqlModalOpen && <SupabaseModal onClose={() => setSqlModalOpen(false)} />}
+
+      {/* Toast Stack */}
+      <div
+        aria-live="polite"
+        className="fixed bottom-20 right-4 md:bottom-5 md:right-5 z-50 flex flex-col gap-2 max-w-sm"
+      >
+        {store.toasts.map((toast) => (
+          <div
+            key={toast.id}
+            className="flex items-center gap-2.5 rounded-2xl border border-white/10 bg-[#141C3B]/95 px-4 py-3 text-xs font-medium text-white shadow-xl backdrop-blur-md"
+          >
+            {toast.type === 'success' ? (
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+            ) : toast.type === 'error' ? (
+              <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+            ) : (
+              <Info className="h-4 w-4 shrink-0 text-violet-300" />
+            )}
+            <span className="flex-1">{toast.message}</span>
+            <button
+              type="button"
+              onClick={() => store.dismissToast(toast.id)}
+              aria-label="Dismiss notification"
+              className="text-slate-400 hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
