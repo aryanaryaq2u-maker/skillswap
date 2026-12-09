@@ -352,7 +352,7 @@ export function DiscoverView({
               No skill partners yet
             </p>
             <p className="text-sm text-slate-400 max-w-md mx-auto">
-              You are starting cleanly from 0. Complete your profile or create a Supabase account in Settings so learners and teachers can find you here.
+              You are starting cleanly from 0. Complete your profile with skills you teach and want to learn so other members can match with you here.
             </p>
             <div className="flex flex-wrap items-center justify-center gap-3">
               <button
@@ -441,14 +441,14 @@ function ProfileCard({
             className="flex items-center gap-3 text-left min-w-0 group focus-visible:outline-none"
           >
             <Avatar
-              name={profile.displayName || 'John Doe'}
+              name={profile.displayName || profile.username || 'Member'}
               src={profile.photoURL}
               size="md"
               availableNow={profile.availableNow}
             />
             <div className="min-w-0">
               <h2 className="font-display text-sm font-semibold text-white truncate group-hover:text-violet-300 transition-colors">
-                {profile.displayName || 'John Doe'}
+                {profile.displayName || profile.username || 'Member'}
               </h2>
               <p className="text-xs text-slate-400 truncate tabular-nums">
                 {profile.availableNow ? 'Available now' : profile.availability[0] ?? 'Flexible'}

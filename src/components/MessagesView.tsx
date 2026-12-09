@@ -166,7 +166,7 @@ export function MessagesView({
                 }`}
               >
                 <Avatar
-                  name={partner?.displayName ?? 'John Doe'}
+                  name={partner?.displayName ?? partner?.username ?? 'Partner'}
                   src={partner?.photoURL}
                   size="sm"
                   availableNow={partner?.availableNow}
@@ -174,7 +174,7 @@ export function MessagesView({
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-sm font-semibold text-white truncate">
-                      {partner?.displayName ?? 'John Doe'}
+                      {partner?.displayName ?? partner?.username ?? 'Partner'}
                     </p>
                     <span className="text-[11px] capitalize text-violet-300 shrink-0">
                       {trade?.status ?? 'active'}
@@ -207,13 +207,13 @@ export function MessagesView({
                     <ArrowLeft className="h-4 w-4" />
                   </button>
                   <Avatar
-                    name={activePartner?.displayName ?? 'John Doe'}
+                    name={activePartner?.displayName ?? activePartner?.username ?? 'Partner'}
                     src={activePartner?.photoURL}
                     size="sm"
                   />
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-white truncate">
-                      {activePartner?.displayName ?? 'John Doe'}
+                      {activePartner?.displayName ?? activePartner?.username ?? 'Partner'}
                     </p>
                     <p className="text-xs text-violet-300 truncate">
                       <ArrowLeftRight className="inline h-3 w-3 mr-1" />
@@ -345,7 +345,7 @@ export function MessagesView({
                   type="text"
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
-                  placeholder={`Message ${activePartner?.displayName ?? 'John Doe'}...`}
+                  placeholder={`Message ${activePartner?.displayName ?? activePartner?.username ?? 'Partner'}...`}
                   aria-label="Chat message"
                   className="flex-1 min-h-[42px] rounded-xl border border-white/10 bg-[#090D1E] px-3.5 text-sm text-white placeholder:text-slate-500 focus:border-violet-500 focus:outline-none"
                 />

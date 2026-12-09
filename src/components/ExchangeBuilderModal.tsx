@@ -120,7 +120,7 @@ export function ExchangeBuilderModal({
               No exchange partners available yet
             </p>
             <p className="text-xs text-slate-400 leading-relaxed">
-              Your workspace is starting from 0. Once another member (e.g., John Doe) creates an account and adds skills, you can propose a reciprocal trade here.
+              Your workspace is starting from 0. Once another member creates an account and adds skills, you can propose a reciprocal trade here.
             </p>
             <button
               type="button"
@@ -139,7 +139,7 @@ export function ExchangeBuilderModal({
               </label>
               <div className="flex items-center gap-3">
                 {selectedPartner && (
-                  <Avatar name={selectedPartner.displayName || 'John Doe'} src={selectedPartner.photoURL} size="sm" />
+                  <Avatar name={selectedPartner.displayName || selectedPartner.username || 'Partner'} src={selectedPartner.photoURL} size="sm" />
                 )}
                 <select
                   id="exchange-partner"
@@ -149,7 +149,7 @@ export function ExchangeBuilderModal({
                 >
                   {availablePartners.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.displayName || 'John Doe'} — Teaches{' '}
+                      {p.displayName || p.username || 'Partner'} — Teaches{' '}
                       {p.teachingSkills.length > 0
                         ? p.teachingSkills.map((s) => s.name).join(', ')
                         : 'Open to mentoring'}
@@ -282,7 +282,7 @@ export function ExchangeBuilderModal({
               </p>
               <p className="text-xs text-slate-300 tabular-nums">
                 {sessionCount} × {sessionMinutes}-minute {format} sessions with{' '}
-                {selectedPartner?.displayName ?? 'John Doe'} · Zero cash payment
+                {selectedPartner?.displayName ?? selectedPartner?.username ?? 'Partner'} · Zero cash payment
               </p>
             </div>
 

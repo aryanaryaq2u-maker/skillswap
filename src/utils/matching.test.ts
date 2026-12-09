@@ -12,9 +12,8 @@ import type { UserProfile } from '../types/skillswap';
 
 const john: UserProfile = {
   id: 'u-john',
+  username: 'john_doe',
   displayName: 'John Doe',
-  email: 'john.doe@example.com',
-  emailVerified: true,
   photoURL: '',
   bio: 'Applied mathematics tutor helping learners master calculus and data logic.',
   languages: ['English'],
@@ -37,9 +36,8 @@ const john: UserProfile = {
 
 const jane: UserProfile = {
   id: 'u-jane',
+  username: 'jane_doe',
   displayName: 'Jane Doe',
-  email: 'jane.doe@example.com',
-  emailVerified: true,
   photoURL: '',
   bio: 'Video editor looking to strengthen quantitative reasoning.',
   languages: ['English', 'Spanish'],
@@ -63,6 +61,7 @@ const jane: UserProfile = {
 const taylor: UserProfile = {
   ...jane,
   id: 'u-taylor',
+  username: 'taylor_b',
   displayName: 'Taylor Brooks',
   teachingSkills: [{ name: 'UI Design', category: 'Design', level: 'Advanced' }],
   learningSkills: [{ name: 'Python', category: 'Coding', level: 'Beginner' }],

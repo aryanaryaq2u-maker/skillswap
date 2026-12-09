@@ -1,11 +1,124 @@
 import 'dotenv/config';
-import express from 'express';
+import crypto from 'crypto';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI, Type } from '@google/genai';
 
 const PORT = 3000;
+const SESSION_SECRET =
+  (process.env.SESSION_SECRET || '').trim() || crypto.randomBytes(32).toString('hex');
+
+interface LocalAccountRecord {
+  id: string;
+  username: string;
+  passwordHash: string;
+  profile: Record<string, unknown>;
+}
+
+interface LocalWorkspaceStore {
+  accountsByUsername: Map<string, LocalAccountRecord>;
+  profilesById: Map<string, Record<string, unknown>>;
+  trades: Record<string, unknown>[];
+  conversations: Record<string, unknown>[];
+  messages: Record<string, unknown>[];
+  sessions: Record<string, unknown>[];
+  reviews: Record<string, unknown>[];
+  roadmaps: Record<string, unknown>[];
+  challenges: Record<string, unknown>[];
+  challengeEntries: Record<string, unknown>[];
+  bookmarksByUser: Map<string, string[]>;
+  blockedByUser: Map<string, string[]>;
+  reports: Record<string, unknown>[];
+}
+
+const localStore: LocalWorkspaceStore = {
+  accountsByUsername: new Map(),
+  profilesById: new Map(),
+  trades: [],
+  conversations: [],
+  messages: [],
+  sessions: [],
+  reviews: [],
+  roadmaps: [],
+  challenges: [],
+  challengeEntries: [],
+  bookmarksByUser: new Map(),
+  blockedByUser: new Map(),
+  reports: [],
+};
+
+const authRateMap = new Map<string, number[]>();
+
+function checkRateLimit(ip: string): boolean {
+  const now = Date.now();
+  const windowMs = 60_000;
+  const recent = (authRateMap.get(ip) ?? []).filter((ts) => now - ts < windowMs);
+  if (recent.length >= 25) {
+    authRateMap.set(ip, recent);
+    return false;
+  }
+  recent.push(now);
+  authRateMap.set(ip, recent);
+  return true;
+}
+
+function hashPasswordScrypt(password: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+function verifyPasswordScrypt(password: string, stored: string): boolean {
+  const parts = stored.split(':');
+  if (parts.length !== 2) return false;
+  const [salt, hexHash] = parts;
+  const expected = Buffer.from(hexHash, 'hex');
+  const actual = crypto.scryptSync(password, salt, 64);
+  if (expected.length !== actual.length) return false;
+  return crypto.timingSafeEqual(expected, actual);
+}
+
+interface SessionTokenPayload {
+  profileId: string;
+  username: string;
+  sbToken?: string;
+  mode: 'supabase' | 'local';
+  exp: number;
+}
+
+function signSessionToken(payload: SessionTokenPayload): string {
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf-8').toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(encoded).digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+function verifySessionToken(token: string): SessionTokenPayload | null {
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  const expectedSig = crypto
+    .createHmac('sha256', SESSION_SECRET)
+    .update(encoded)
+    .digest('base64url');
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(encoded, 'base64url').toString('utf-8')
+    ) as SessionTokenPayload;
+    if (!parsed.profileId || !parsed.username || Date.now() > parsed.exp) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
 
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -23,13 +136,329 @@ function getGeminiClient(): GoogleGenAI | null {
 }
 
 function getSupabaseServerConfig() {
-  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '';
-  const anonKey = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || '';
+  const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
+  const anonKey = (
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    ''
+  ).trim();
+  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
   return {
-    url: url.trim(),
-    anonKey: anonKey.trim(),
-    configured: Boolean(url.trim() && anonKey.trim()),
+    url,
+    anonKey,
+    key: serviceKey || anonKey,
+    configured: Boolean(url && (serviceKey || anonKey)),
   };
+}
+
+async function callSupabaseRpc<T = unknown>(
+  fnName: string,
+  args: Record<string, unknown>
+): Promise<{ data?: T; error?: string; notFound?: boolean }> {
+  const sb = getSupabaseServerConfig();
+  if (!sb.configured) {
+    return { error: 'Supabase not configured', notFound: true };
+  }
+  try {
+    const resp = await fetch(`${sb.url}/rest/v1/rpc/${fnName}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: sb.key,
+        Authorization: `Bearer ${sb.key}`,
+      },
+      body: JSON.stringify(args),
+    });
+    if (!resp.ok) {
+      const errBody = (await resp.json().catch(() => ({}))) as {
+        message?: string;
+        code?: string;
+      };
+      const msg = errBody.message || `Supabase error (${resp.status})`;
+      const isMissingFn =
+        resp.status === 404 ||
+        errBody.code === 'PGRST202' ||
+        msg.toLowerCase().includes('could not find the function');
+      return { error: msg, notFound: isMissingFn };
+    }
+    const text = await resp.text();
+    const data = text ? (JSON.parse(text) as T) : (undefined as T);
+    return { data };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : 'Supabase network error' };
+  }
+}
+
+async function probeSupabaseStatus() {
+  const sb = getSupabaseServerConfig();
+  let schemaReady = false;
+  let authSchemaReady = false;
+  if (sb.configured) {
+    try {
+      const probe = await fetch(`${sb.url}/rest/v1/profiles?select=id&limit=1`, {
+        headers: {
+          apikey: sb.key,
+          Authorization: `Bearer ${sb.key}`,
+        },
+      });
+      schemaReady = probe.ok;
+    } catch {
+      schemaReady = false;
+    }
+    const rpcProbe = await callSupabaseRpc<boolean>('skillswap_auth_ready', {});
+    authSchemaReady = Boolean(!rpcProbe.error && rpcProbe.data === true);
+  }
+  return { configured: sb.configured, schemaReady, authSchemaReady };
+}
+
+function mapDbProfileToClient(row: Record<string, unknown>): Record<string, unknown> {
+  return {
+    id: String(row.id),
+    username: String(row.username ?? ''),
+    displayName: String(row.display_name ?? row.displayName ?? row.username ?? ''),
+    photoURL: String(row.photo_url ?? row.photoURL ?? ''),
+    bio: String(row.bio ?? ''),
+    languages: Array.isArray(row.languages) ? row.languages : [],
+    locationLabel: String(row.location_label ?? row.locationLabel ?? ''),
+    locationVisibility: String(row.location_visibility ?? row.locationVisibility ?? 'city'),
+    distanceKm: typeof row.distance_km === 'number' ? row.distance_km : row.distanceKm,
+    teachingSkills: Array.isArray(row.teaching_skills ?? row.teachingSkills)
+      ? row.teaching_skills ?? row.teachingSkills
+      : [],
+    learningSkills: Array.isArray(row.learning_skills ?? row.learningSkills)
+      ? row.learning_skills ?? row.learningSkills
+      : [],
+    availability: Array.isArray(row.availability) ? row.availability : [],
+    availableNow: Boolean(row.available_now ?? row.availableNow),
+    sessionFormats: Array.isArray(row.session_formats ?? row.sessionFormats)
+      ? row.session_formats ?? row.sessionFormats
+      : ['online'],
+    preferredStyle: String(row.preferred_style ?? row.preferredStyle ?? ''),
+    learningGoals: String(row.learning_goals ?? row.learningGoals ?? ''),
+    ratingAvg: Number(row.rating_avg ?? row.ratingAvg ?? 0),
+    ratingCount: Number(row.rating_count ?? row.ratingCount ?? 0),
+    completedSwaps: Number(row.completed_swaps ?? row.completedSwaps ?? 0),
+    profileComplete: Number(row.profile_complete ?? row.profileComplete ?? 25),
+    isDemo: false,
+    createdAt: String(row.created_at ?? row.createdAt ?? new Date().toISOString()),
+  };
+}
+
+function mapDbWorkspaceToClient(raw: Record<string, unknown>): Record<string, unknown> {
+  const mapList = (items: unknown, mapper: (r: Record<string, unknown>) => Record<string, unknown>) =>
+    Array.isArray(items)
+      ? items.map((item) => mapper(item as Record<string, unknown>))
+      : [];
+
+  return {
+    activeUser: raw.activeUser
+      ? mapDbProfileToClient(raw.activeUser as Record<string, unknown>)
+      : null,
+    profiles: mapList(raw.profiles, mapDbProfileToClient),
+    trades: mapList(raw.trades, (t) => ({
+      id: String(t.id),
+      requesterId: String(t.requester_id),
+      recipientId: String(t.recipient_id),
+      requesterTeachSkill: String(t.requester_teach_skill),
+      requesterLearnSkill: String(t.requester_learn_skill),
+      recipientTeachSkill: String(t.recipient_teach_skill),
+      recipientLearnSkill: String(t.recipient_learn_skill),
+      goal: String(t.goal ?? ''),
+      sessionCount: Number(t.session_count ?? 2),
+      sessionMinutes: Number(t.session_minutes ?? 45),
+      format: String(t.format ?? 'online'),
+      status: String(t.status ?? 'pending'),
+      completedSessions: Number(t.completed_sessions ?? 0),
+      notes: String(t.notes ?? ''),
+      createdAt: String(t.created_at),
+      updatedAt: String(t.updated_at),
+    })),
+    conversations: mapList(raw.conversations, (c) => ({
+      id: String(c.id),
+      tradeId: String(c.trade_id),
+      participantIds: Array.isArray(c.participant_ids) ? c.participant_ids : [],
+      lastMessage: String(c.last_message ?? ''),
+      lastMessageAt: String(c.last_message_at),
+    })),
+    messages: mapList(raw.messages, (m) => ({
+      id: String(m.id),
+      conversationId: String(m.conversation_id),
+      senderId: String(m.sender_id),
+      text: String(m.text),
+      messageType: String(m.message_type ?? 'text'),
+      sessionId: m.session_id ? String(m.session_id) : undefined,
+      readBy: Array.isArray(m.read_by) ? m.read_by : [],
+      createdAt: String(m.created_at),
+    })),
+    sessions: mapList(raw.sessions, (s) => ({
+      id: String(s.id),
+      tradeId: String(s.trade_id),
+      participantIds: Array.isArray(s.participant_ids) ? s.participant_ids : [],
+      proposedBy: String(s.proposed_by),
+      startAt: String(s.start_at),
+      timezone: String(s.timezone ?? 'UTC'),
+      durationMinutes: Number(s.duration_minutes ?? 45),
+      status: String(s.status ?? 'proposed'),
+      meetingMode: String(s.meeting_mode ?? 'online'),
+      notes: String(s.notes ?? ''),
+      createdAt: String(s.created_at),
+    })),
+    reviews: mapList(raw.reviews, (r) => ({
+      id: String(r.id),
+      tradeId: String(r.trade_id),
+      reviewerId: String(r.reviewer_id),
+      revieweeId: String(r.reviewee_id),
+      rating: Number(r.rating),
+      clarity: Number(r.clarity),
+      reliability: Number(r.reliability),
+      comment: String(r.comment),
+      goalsAchieved: Boolean(r.goals_achieved),
+      createdAt: String(r.created_at),
+    })),
+    roadmaps: mapList(raw.roadmaps, (rm) => ({
+      id: String(rm.id),
+      userId: String(rm.user_id),
+      tradeId: rm.trade_id ? String(rm.trade_id) : undefined,
+      skillName: String(rm.skill_name),
+      currentLevel: String(rm.current_level ?? 'Beginner'),
+      targetGoal: String(rm.target_goal),
+      hoursPerWeek: Number(rm.hours_per_week ?? 3),
+      title: String(rm.title),
+      durationWeeks: Number(rm.duration_weeks ?? 4),
+      milestones: Array.isArray(rm.milestones) ? rm.milestones : [],
+      firstSessionPlan: Array.isArray(rm.first_session_plan) ? rm.first_session_plan : [],
+      disclaimer: String(rm.disclaimer ?? ''),
+      source: 'ai',
+      createdAt: String(rm.created_at),
+      updatedAt: String(rm.updated_at),
+    })),
+    challenges: mapList(raw.challenges, (ch) => ({
+      id: String(ch.id),
+      title: String(ch.title),
+      description: String(ch.description),
+      skillTags: Array.isArray(ch.skill_tags) ? ch.skill_tags : [],
+      startAt: String(ch.start_at),
+      endAt: String(ch.end_at),
+      badgeName: String(ch.badge_name),
+      active: Boolean(ch.active),
+    })),
+    challengeEntries: mapList(raw.challengeEntries, (ce) => ({
+      id: String(ce.id),
+      challengeId: String(ce.challenge_id),
+      userId: String(ce.user_id),
+      submissionText: String(ce.submission_text),
+      proofNotes: ce.proof_url ? String(ce.proof_url) : '',
+      status: String(ce.status ?? 'verified'),
+      createdAt: String(ce.created_at),
+    })),
+    bookmarks: Array.isArray(raw.bookmarks) ? raw.bookmarks.map(String) : [],
+    blockedIds: Array.isArray(raw.blockedIds) ? raw.blockedIds.map(String) : [],
+    reports: mapList(raw.reports, (rp) => ({
+      id: String(rp.id),
+      reporterId: String(rp.reporter_id),
+      reportedUserId: String(rp.reported_user_id),
+      reason: String(rp.reason),
+      details: String(rp.details ?? ''),
+      status: String(rp.status ?? 'open'),
+      createdAt: String(rp.created_at),
+    })),
+  };
+}
+
+function buildLocalWorkspace(profileId: string) {
+  const activeUser = localStore.profilesById.get(profileId) ?? null;
+  return {
+    activeUser,
+    profiles: Array.from(localStore.profilesById.values()),
+    trades: localStore.trades.filter(
+      (t) => t.requesterId === profileId || t.recipientId === profileId
+    ),
+    conversations: localStore.conversations.filter(
+      (c) => Array.isArray(c.participantIds) && c.participantIds.includes(profileId)
+    ),
+    messages: localStore.messages.filter((m) =>
+      localStore.conversations.some(
+        (c) =>
+          c.id === m.conversationId &&
+          Array.isArray(c.participantIds) &&
+          c.participantIds.includes(profileId)
+      )
+    ),
+    sessions: localStore.sessions.filter(
+      (s) => Array.isArray(s.participantIds) && s.participantIds.includes(profileId)
+    ),
+    reviews: localStore.reviews,
+    roadmaps: localStore.roadmaps.filter((rm) => rm.userId === profileId),
+    challenges: localStore.challenges,
+    challengeEntries: localStore.challengeEntries,
+    bookmarks: localStore.bookmarksByUser.get(profileId) ?? [],
+    blockedIds: localStore.blockedByUser.get(profileId) ?? [],
+    reports: localStore.reports.filter((rp) => rp.reporterId === profileId),
+  };
+}
+
+function createBlankLocalProfile(id: string, username: string, displayName: string) {
+  return {
+    id,
+    username,
+    displayName: displayName || username,
+    photoURL: '',
+    bio: '',
+    languages: [],
+    locationLabel: '',
+    locationVisibility: 'city',
+    teachingSkills: [],
+    learningSkills: [],
+    availability: [],
+    availableNow: false,
+    sessionFormats: ['online'],
+    preferredStyle: '',
+    learningGoals: '',
+    ratingAvg: 0,
+    ratingCount: 0,
+    completedSwaps: 0,
+    profileComplete: 25,
+    isDemo: false,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+interface AuthenticatedRequest extends Request {
+  authSession?: SessionTokenPayload;
+}
+
+function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  const authHeader = req.headers.authorization ?? '';
+  if (!authHeader.startsWith('Bearer ')) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  const token = authHeader.slice(7).trim();
+  const payload = verifySessionToken(token);
+  if (!payload) {
+    res.status(401).json({ error: 'Session expired. Please sign in again.' });
+    return;
+  }
+  req.authSession = payload;
+  next();
+}
+
+function validateUsernameServer(raw: unknown): {
+  valid: boolean;
+  normalized: string;
+  error?: string;
+} {
+  const normalized = String(raw ?? '')
+    .trim()
+    .toLowerCase();
+  if (!/^[a-z0-9_.-]{3,24}$/.test(normalized)) {
+    return {
+      valid: false,
+      normalized,
+      error: 'Username must be 3–24 characters using letters, numbers, underscores, dots, or hyphens.',
+    };
+  }
+  return { valid: true, normalized };
 }
 
 async function startServer() {
@@ -37,28 +466,15 @@ async function startServer() {
   app.use(express.json({ limit: '1mb' }));
 
   app.get('/api/health', async (_req, res) => {
-    const sb = getSupabaseServerConfig();
+    const sb = await probeSupabaseStatus();
     const geminiConfigured = Boolean(
       process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
     );
-    let schemaReady = false;
-    if (sb.configured) {
-      try {
-        const probe = await fetch(`${sb.url}/rest/v1/profiles?select=id&limit=1`, {
-          headers: {
-            apikey: sb.anonKey,
-            Authorization: `Bearer ${sb.anonKey}`,
-          },
-        });
-        schemaReady = probe.ok;
-      } catch {
-        schemaReady = false;
-      }
-    }
     res.json({
       ok: true,
       supabaseConfigured: sb.configured,
-      schemaReady,
+      schemaReady: sb.schemaReady,
+      authSchemaReady: sb.authSchemaReady,
       geminiConfigured,
     });
   });
@@ -73,10 +489,405 @@ async function startServer() {
     }
   });
 
+  // ---------------------------------------------------------------------------
+  // Username + Password Authentication Routes (Zero email required / zero limit)
+  // ---------------------------------------------------------------------------
+  app.post('/api/auth/signup', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const ip = req.ip || 'unknown';
+    if (!checkRateLimit(ip)) {
+      res.status(429).json({ error: 'Too many attempts. Please wait a minute and try again.' });
+      return;
+    }
+
+    const { username, password, confirmPassword, displayName } = req.body ?? {};
+    const uCheck = validateUsernameServer(username);
+    if (!uCheck.valid) {
+      res.status(400).json({ error: uCheck.error });
+      return;
+    }
+    const pass1 = String(password ?? '');
+    const pass2 = String(confirmPassword ?? '');
+    if (pass1.length < 6 || pass1.length > 128) {
+      res.status(400).json({ error: 'Password must be between 6 and 128 characters.' });
+      return;
+    }
+    if (pass1 !== pass2) {
+      res.status(400).json({ error: 'Password 1 and Confirm Password (Password 2) do not match.' });
+      return;
+    }
+    const cleanDisplay = String(displayName ?? '').trim().slice(0, 50) || uCheck.normalized;
+
+    const sbStatus = await probeSupabaseStatus();
+    if (sbStatus.configured && sbStatus.authSchemaReady) {
+      const rpc = await callSupabaseRpc<{
+        session_token: string;
+        profile: Record<string, unknown>;
+      }>('skillswap_register_user', {
+        p_username: uCheck.normalized,
+        p_password: pass1,
+        p_display_name: cleanDisplay,
+      });
+
+      if (rpc.error || !rpc.data) {
+        res.status(400).json({ error: rpc.error || 'Could not create account.' });
+        return;
+      }
+
+      const profile = mapDbProfileToClient(rpc.data.profile);
+      const token = signSessionToken({
+        profileId: String(profile.id),
+        username: uCheck.normalized,
+        sbToken: rpc.data.session_token,
+        mode: 'supabase',
+        exp: Date.now() + 30 * 24 * 60 * 60 * 1000,
+      });
+
+      const wsRpc = await callSupabaseRpc<Record<string, unknown>>('skillswap_fetch_workspace', {
+        p_session_token: rpc.data.session_token,
+      });
+      const workspace = wsRpc.data ? mapDbWorkspaceToClient(wsRpc.data) : { activeUser: profile };
+
+      res.status(201).json({
+        token,
+        profile,
+        workspace,
+        storageMode: 'supabase',
+      });
+      return;
+    }
+
+    // Local server fallback (when Supabase is unconfigured or updated SQL hasn't been executed yet)
+    if (localStore.accountsByUsername.has(uCheck.normalized)) {
+      res.status(409).json({ error: `Username "${uCheck.normalized}" is already taken.` });
+      return;
+    }
+    const profileId = crypto.randomUUID();
+    const profile = createBlankLocalProfile(profileId, uCheck.normalized, cleanDisplay);
+    localStore.accountsByUsername.set(uCheck.normalized, {
+      id: profileId,
+      username: uCheck.normalized,
+      passwordHash: hashPasswordScrypt(pass1),
+      profile,
+    });
+    localStore.profilesById.set(profileId, profile);
+
+    const token = signSessionToken({
+      profileId,
+      username: uCheck.normalized,
+      mode: 'local',
+      exp: Date.now() + 30 * 24 * 60 * 60 * 1000,
+    });
+
+    res.status(201).json({
+      token,
+      profile,
+      workspace: buildLocalWorkspace(profileId),
+      storageMode: 'local-server',
+      needsSqlUpgrade: sbStatus.configured && !sbStatus.authSchemaReady,
+    });
+  });
+
+  app.post('/api/auth/login', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const ip = req.ip || 'unknown';
+    if (!checkRateLimit(ip)) {
+      res.status(429).json({ error: 'Too many login attempts. Please wait a minute.' });
+      return;
+    }
+
+    const { username, password } = req.body ?? {};
+    const uCheck = validateUsernameServer(username);
+    const pass = String(password ?? '');
+    if (!uCheck.valid || !pass) {
+      res.status(400).json({ error: 'Please enter a valid username and password.' });
+      return;
+    }
+
+    const sbStatus = await probeSupabaseStatus();
+    if (sbStatus.configured && sbStatus.authSchemaReady) {
+      const rpc = await callSupabaseRpc<{
+        session_token: string;
+        profile: Record<string, unknown>;
+      }>('skillswap_login_user', {
+        p_username: uCheck.normalized,
+        p_password: pass,
+      });
+
+      if (rpc.error || !rpc.data) {
+        res.status(401).json({ error: rpc.error || 'Invalid username or password.' });
+        return;
+      }
+
+      const profile = mapDbProfileToClient(rpc.data.profile);
+      const token = signSessionToken({
+        profileId: String(profile.id),
+        username: uCheck.normalized,
+        sbToken: rpc.data.session_token,
+        mode: 'supabase',
+        exp: Date.now() + 30 * 24 * 60 * 60 * 1000,
+      });
+
+      const wsRpc = await callSupabaseRpc<Record<string, unknown>>('skillswap_fetch_workspace', {
+        p_session_token: rpc.data.session_token,
+      });
+      const workspace = wsRpc.data ? mapDbWorkspaceToClient(wsRpc.data) : { activeUser: profile };
+
+      res.json({
+        token,
+        profile,
+        workspace,
+        storageMode: 'supabase',
+      });
+      return;
+    }
+
+    const record = localStore.accountsByUsername.get(uCheck.normalized);
+    if (!record || !verifyPasswordScrypt(pass, record.passwordHash)) {
+      res.status(401).json({ error: 'Invalid username or password.' });
+      return;
+    }
+
+    const token = signSessionToken({
+      profileId: record.id,
+      username: record.username,
+      mode: 'local',
+      exp: Date.now() + 30 * 24 * 60 * 60 * 1000,
+    });
+
+    res.json({
+      token,
+      profile: localStore.profilesById.get(record.id) ?? record.profile,
+      workspace: buildLocalWorkspace(record.id),
+      storageMode: 'local-server',
+      needsSqlUpgrade: sbStatus.configured && !sbStatus.authSchemaReady,
+    });
+  });
+
+  app.post('/api/auth/logout', requireAuth, async (req: AuthenticatedRequest, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.authSession?.mode === 'supabase' && req.authSession.sbToken) {
+      await callSupabaseRpc('skillswap_logout_user', {
+        p_session_token: req.authSession.sbToken,
+      });
+    }
+    res.json({ ok: true });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Authenticated Workspace Sync Routes
+  // ---------------------------------------------------------------------------
+  app.get('/api/workspace', requireAuth, async (req: AuthenticatedRequest, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const session = req.authSession!;
+    if (session.mode === 'supabase' && session.sbToken) {
+      const wsRpc = await callSupabaseRpc<Record<string, unknown>>('skillswap_fetch_workspace', {
+        p_session_token: session.sbToken,
+      });
+      if (wsRpc.error || !wsRpc.data) {
+        res.status(401).json({ error: wsRpc.error || 'Session expired.' });
+        return;
+      }
+      res.json({ workspace: mapDbWorkspaceToClient(wsRpc.data), storageMode: 'supabase' });
+      return;
+    }
+    res.json({
+      workspace: buildLocalWorkspace(session.profileId),
+      storageMode: 'local-server',
+    });
+  });
+
+  app.post('/api/workspace/sync', requireAuth, async (req: AuthenticatedRequest, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const session = req.authSession!;
+    const { action, payload } = req.body ?? {};
+    if (!action || typeof action !== 'string') {
+      res.status(400).json({ error: 'Sync action is required.' });
+      return;
+    }
+
+    if (session.mode === 'supabase' && session.sbToken) {
+      const rpcMap: Record<string, { fn: string; args: Record<string, unknown> }> = {
+        saveProfile: {
+          fn: 'skillswap_save_profile',
+          args: { p_session_token: session.sbToken, p_profile: payload },
+        },
+        saveTrade: {
+          fn: 'skillswap_save_trade',
+          args: { p_session_token: session.sbToken, p_trade: payload },
+        },
+        saveConversation: {
+          fn: 'skillswap_save_conversation',
+          args: { p_session_token: session.sbToken, p_conv: payload },
+        },
+        insertMessage: {
+          fn: 'skillswap_insert_message',
+          args: { p_session_token: session.sbToken, p_msg: payload },
+        },
+        saveSession: {
+          fn: 'skillswap_save_session',
+          args: { p_session_token: session.sbToken, p_session: payload },
+        },
+        insertReview: {
+          fn: 'skillswap_insert_review',
+          args: { p_session_token: session.sbToken, p_review: payload },
+        },
+        saveRoadmap: {
+          fn: 'skillswap_save_roadmap',
+          args: { p_session_token: session.sbToken, p_roadmap: payload },
+        },
+        toggleBookmark: {
+          fn: 'skillswap_toggle_bookmark',
+          args: {
+            p_session_token: session.sbToken,
+            p_target_user_id: payload?.targetUserId,
+            p_bookmarked: Boolean(payload?.isBookmarked),
+          },
+        },
+        insertChallenge: {
+          fn: 'skillswap_insert_challenge',
+          args: { p_session_token: session.sbToken, p_challenge: payload },
+        },
+        upsertChallengeEntry: {
+          fn: 'skillswap_upsert_challenge_entry',
+          args: { p_session_token: session.sbToken, p_entry: payload },
+        },
+        insertReport: {
+          fn: 'skillswap_insert_report',
+          args: { p_session_token: session.sbToken, p_report: payload },
+        },
+        toggleBlock: {
+          fn: 'skillswap_toggle_block',
+          args: {
+            p_session_token: session.sbToken,
+            p_target_user_id: payload?.targetUserId,
+          },
+        },
+      };
+
+      const target = rpcMap[action];
+      if (!target) {
+        res.status(400).json({ error: 'Unknown sync action.' });
+        return;
+      }
+      const rpcRes = await callSupabaseRpc(target.fn, target.args);
+      if (rpcRes.error) {
+        res.status(400).json({ error: rpcRes.error });
+        return;
+      }
+      res.json({ ok: true });
+      return;
+    }
+
+    // Local server store updates (ownership enforced by session.profileId)
+    const uid = session.profileId;
+    switch (action) {
+      case 'saveProfile': {
+        const existing = localStore.profilesById.get(uid) ?? {};
+        const merged = { ...existing, ...(payload as Record<string, unknown>), id: uid };
+        localStore.profilesById.set(uid, merged);
+        break;
+      }
+      case 'saveTrade': {
+        const t = payload as Record<string, unknown>;
+        if (t.requesterId !== uid && t.recipientId !== uid) {
+          res.status(403).json({ error: 'Forbidden.' });
+          return;
+        }
+        const idx = localStore.trades.findIndex((item) => item.id === t.id);
+        if (idx >= 0) localStore.trades[idx] = t;
+        else localStore.trades.unshift(t);
+        break;
+      }
+      case 'saveConversation': {
+        const c = payload as Record<string, unknown>;
+        const idx = localStore.conversations.findIndex((item) => item.id === c.id);
+        if (idx >= 0) localStore.conversations[idx] = c;
+        else localStore.conversations.unshift(c);
+        break;
+      }
+      case 'insertMessage': {
+        const m = payload as Record<string, unknown>;
+        if (m.senderId !== uid) {
+          res.status(403).json({ error: 'Forbidden.' });
+          return;
+        }
+        localStore.messages.push(m);
+        break;
+      }
+      case 'saveSession': {
+        const s = payload as Record<string, unknown>;
+        const idx = localStore.sessions.findIndex((item) => item.id === s.id);
+        if (idx >= 0) localStore.sessions[idx] = s;
+        else localStore.sessions.unshift(s);
+        break;
+      }
+      case 'insertReview': {
+        const r = payload as Record<string, unknown>;
+        if (r.reviewerId !== uid) {
+          res.status(403).json({ error: 'Forbidden.' });
+          return;
+        }
+        localStore.reviews.unshift(r);
+        break;
+      }
+      case 'saveRoadmap': {
+        const rm: Record<string, unknown> = { ...(payload as Record<string, unknown>), userId: uid };
+        const idx = localStore.roadmaps.findIndex((item) => item.id === rm.id);
+        if (idx >= 0) localStore.roadmaps[idx] = rm;
+        else localStore.roadmaps.unshift(rm);
+        break;
+      }
+      case 'toggleBookmark': {
+        const targetId = String(payload?.targetUserId ?? '');
+        const current = localStore.bookmarksByUser.get(uid) ?? [];
+        const next = payload?.isBookmarked
+          ? Array.from(new Set([...current, targetId]))
+          : current.filter((id) => id !== targetId);
+        localStore.bookmarksByUser.set(uid, next);
+        break;
+      }
+      case 'insertChallenge': {
+        localStore.challenges.unshift(payload as Record<string, unknown>);
+        break;
+      }
+      case 'upsertChallengeEntry': {
+        const ce: Record<string, unknown> = { ...(payload as Record<string, unknown>), userId: uid };
+        localStore.challengeEntries = [
+          ce,
+          ...localStore.challengeEntries.filter(
+            (e) => !(e.challengeId === ce.challengeId && e.userId === uid)
+          ),
+        ];
+        break;
+      }
+      case 'insertReport': {
+        localStore.reports.unshift({ ...(payload as Record<string, unknown>), reporterId: uid });
+        break;
+      }
+      case 'toggleBlock': {
+        const targetId = String(payload?.targetUserId ?? '');
+        const current = localStore.blockedByUser.get(uid) ?? [];
+        const next = current.includes(targetId)
+          ? current.filter((id) => id !== targetId)
+          : [...current, targetId];
+        localStore.blockedByUser.set(uid, next);
+        break;
+      }
+      default:
+        res.status(400).json({ error: 'Unknown sync action.' });
+        return;
+    }
+    res.json({ ok: true });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Server-Side Gemini AI Routes
+  // ---------------------------------------------------------------------------
   app.post('/api/ai/match-explain', async (req, res) => {
     const ai = getGeminiClient();
     if (!ai) {
-      res.status(503).json({ error: 'GEMINI_API_KEY is not configured.' });
+      res.json({ fallback: true, error: 'GEMINI_API_KEY is not configured.' });
       return;
     }
 
@@ -140,7 +951,7 @@ Candidate: ${JSON.stringify({
   app.post('/api/ai/roadmap', async (req, res) => {
     const ai = getGeminiClient();
     if (!ai) {
-      res.status(503).json({ error: 'GEMINI_API_KEY is not configured.' });
+      res.json({ fallback: true, error: 'GEMINI_API_KEY is not configured.' });
       return;
     }
 
@@ -197,7 +1008,7 @@ Use realistic steps, no paid-resource requirement, and keep the plan aligned to 
   app.post('/api/ai/bio', async (req, res) => {
     const ai = getGeminiClient();
     if (!ai) {
-      res.status(503).json({ error: 'GEMINI_API_KEY is not configured.' });
+      res.json({ fallback: true, error: 'GEMINI_API_KEY is not configured.' });
       return;
     }
 

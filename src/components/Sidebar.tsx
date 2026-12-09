@@ -4,6 +4,7 @@ import {
   Calendar,
   Compass,
   Database,
+  LogOut,
   Map,
   MessageSquare,
   Settings,
@@ -22,8 +23,8 @@ interface SidebarProps {
   pendingTradesCount: number;
   unreadMessagesCount: number;
   activeUser: UserProfile;
-  authUserEmail: string | null;
   onOpenSqlModal: () => void;
+  onLogout: () => void;
 }
 
 const NAV_ITEMS: { id: AppView; label: string; icon: typeof Compass }[] = [
@@ -47,10 +48,11 @@ export function Sidebar({
   pendingTradesCount,
   unreadMessagesCount,
   activeUser,
-  authUserEmail,
   onOpenSqlModal,
+  onLogout,
 }: SidebarProps) {
   const categories = Object.keys(categoryCounts) as SkillCategory[];
+  const displayLabel = activeUser.displayName || activeUser.username || 'Member';
 
   return (
     <aside className="hidden md:flex w-[240px] shrink-0 flex-col justify-between border-r border-white/[0.07] bg-[#0B1024] px-4 py-5 select-none">
@@ -155,26 +157,35 @@ export function Sidebar({
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() => onSelectView(authUserEmail ? 'profile' : 'settings')}
-          className="flex w-full items-center gap-2.5 rounded-xl bg-[#111734] p-2.5 border border-white/[0.06] text-left hover:border-violet-500/40 transition-colors"
-        >
-          <Avatar
-            name={activeUser.displayName || 'John Doe'}
-            src={activeUser.photoURL}
-            size="xs"
-            availableNow={activeUser.availableNow}
-          />
-          <div className="min-w-0 flex-1">
-            <p className="text-xs font-semibold text-white truncate">
-              {activeUser.displayName || 'John Doe'}
-            </p>
-            <p className="text-[11px] text-slate-400 truncate">
-              {authUserEmail ? authUserEmail : `Profile ${activeUser.profileComplete}% complete`}
-            </p>
-          </div>
-        </button>
+        <div className="flex items-center gap-2 rounded-xl bg-[#111734] p-2.5 border border-white/[0.06]">
+          <button
+            type="button"
+            onClick={() => onSelectView('profile')}
+            className="flex min-w-0 flex-1 items-center gap-2.5 text-left hover:opacity-90"
+          >
+            <Avatar
+              name={displayLabel}
+              src={activeUser.photoURL}
+              size="xs"
+              availableNow={activeUser.availableNow}
+            />
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-semibold text-white truncate">{displayLabel}</p>
+              <p className="text-[11px] text-slate-400 truncate">
+                @{activeUser.username} · {activeUser.profileComplete}%
+              </p>
+            </div>
+          </button>
+          <button
+            type="button"
+            onClick={onLogout}
+            aria-label="Sign out"
+            title="Sign out"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-white/[0.06] hover:text-rose-300 transition-colors"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+          </button>
+        </div>
       </div>
     </aside>
   );

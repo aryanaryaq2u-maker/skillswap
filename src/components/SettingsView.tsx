@@ -1,5 +1,4 @@
-import { Database, LogIn, LogOut, RotateCcw, Shield } from 'lucide-react';
-import { useState } from 'react';
+import { Database, LogOut, Shield, UserCheck } from 'lucide-react';
 import type { SafetyReport, UserProfile } from '../types/skillswap';
 
 interface SettingsViewProps {
@@ -12,8 +11,9 @@ interface SettingsViewProps {
     sessionReminders: boolean;
     messages: boolean;
   };
-  supabaseConnected: boolean;
-  authUserEmail: string | null;
+  storageMode: 'supabase' | 'local-server';
+  supabaseConfigured: boolean;
+  authSchemaReady: boolean;
   onUpdatePrefs: (prefs: {
     tradeRequests: boolean;
     sessionReminders: boolean;
@@ -21,14 +21,7 @@ interface SettingsViewProps {
   }) => void;
   onUnblockUser: (id: string) => void;
   onOpenSqlModal: () => void;
-  onResetDemo: () => void;
-  onSignInSupabase: (
-    email: string,
-    password: string,
-    displayName?: string,
-    isSignUp?: boolean
-  ) => Promise<{ error?: string }>;
-  onSignOutSupabase: () => void;
+  onLogout: () => void;
 }
 
 export function SettingsView({
@@ -37,53 +30,36 @@ export function SettingsView({
   blockedIds,
   reports,
   notificationPrefs,
-  supabaseConnected,
-  authUserEmail,
+  storageMode,
+  supabaseConfigured,
+  authSchemaReady,
   onUpdatePrefs,
   onUnblockUser,
   onOpenSqlModal,
-  onResetDemo,
-  onSignInSupabase,
-  onSignOutSupabase,
+  onLogout,
 }: SettingsViewProps) {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [displayName, setDisplayName] = useState('');
-  const [isSignUp, setIsSignUp] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
-  const [authBusy, setAuthBusy] = useState(false);
-
-  const handleAuth = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAuthBusy(true);
-    setAuthError(null);
-    const res = await onSignInSupabase(email, password, displayName, isSignUp);
-    if (res.error) setAuthError(res.error);
-    setAuthBusy(false);
-  };
-
   return (
     <div className="space-y-6 max-w-3xl">
       <div>
         <h1 className="font-display text-2xl font-bold text-white">Settings & Safety</h1>
         <p className="text-sm text-slate-400">
-          Manage notifications, blocked accounts, Supabase connection, and account privacy.
+          Manage your signed-in account, database sync, notification preferences, and safety rules.
         </p>
       </div>
 
-      {/* Supabase Auth & Database Card */}
+      {/* Signed-in Username & Database Sync Card */}
       <section className="rounded-2xl border border-white/[0.08] bg-[#121833] p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="font-display text-base font-semibold text-white">
-              Supabase Database & Authentication
+              Account & Database Sync
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              {supabaseConnected
-                ? authUserEmail
-                  ? `Connected & signed in as ${authUserEmail}`
-                  : 'Supabase connected — sign in or create an account to sync your data.'
-                : 'Using local browser persistence. Connect Supabase to sync live PostgreSQL & Auth.'}
+              {storageMode === 'supabase'
+                ? 'Synced live with Supabase PostgreSQL using username & password auth (zero email rate limits).'
+                : supabaseConfigured && !authSchemaReady
+                ? 'Running instant server session — paste the updated SQL script in Supabase to enable cross-device sync.'
+                : 'Running instant server session.'}
             </p>
           </div>
           <button
@@ -96,77 +72,25 @@ export function SettingsView({
           </button>
         </div>
 
-        {authUserEmail ? (
-          <div className="flex items-center justify-between rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3">
-            <span className="text-xs text-emerald-200">
-              Active Supabase session: {authUserEmail}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3">
+          <div className="flex items-center gap-2.5 text-xs text-emerald-200">
+            <UserCheck className="h-4 w-4 text-emerald-300 shrink-0" />
+            <span>
+              Signed in as <strong className="text-white">@{activeUser.username}</strong>
+              {activeUser.displayName && activeUser.displayName !== activeUser.username
+                ? ` (${activeUser.displayName})`
+                : ''}
             </span>
-            <button
-              type="button"
-              onClick={onSignOutSupabase}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-white hover:text-rose-300"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              <span>Sign out</span>
-            </button>
           </div>
-        ) : (
-          <form onSubmit={handleAuth} className="space-y-3 pt-2 border-t border-white/[0.06]">
-            <div className="flex items-center gap-3 text-xs">
-              <button
-                type="button"
-                onClick={() => setIsSignUp(false)}
-                className={`font-semibold ${!isSignUp ? 'text-violet-300 underline' : 'text-slate-400'}`}
-              >
-                Sign In
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsSignUp(true)}
-                className={`font-semibold ${isSignUp ? 'text-violet-300 underline' : 'text-slate-400'}`}
-              >
-                Create Account
-              </button>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {isSignUp && (
-                <input
-                  type="text"
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder="John Doe"
-                  required
-                  className="rounded-xl border border-white/10 bg-[#090D1E] px-3 py-2 text-xs text-white"
-                />
-              )}
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="john.doe@example.com"
-                required
-                className="rounded-xl border border-white/10 bg-[#090D1E] px-3 py-2 text-xs text-white"
-              />
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Password (min 6 chars)"
-                required
-                className="rounded-xl border border-white/10 bg-[#090D1E] px-3 py-2 text-xs text-white"
-              />
-            </div>
-            {authError && <p className="text-xs text-rose-400">{authError}</p>}
-            <button
-              type="submit"
-              disabled={authBusy}
-              className="inline-flex min-h-[38px] items-center gap-2 rounded-xl bg-violet-600 px-4 text-xs font-semibold text-white hover:bg-violet-500 disabled:opacity-60"
-            >
-              <LogIn className="h-3.5 w-3.5" />
-              <span>{isSignUp ? 'Sign Up with Supabase' : 'Sign In with Supabase'}</span>
-            </button>
-          </form>
-        )}
+          <button
+            type="button"
+            onClick={onLogout}
+            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.06] px-3 text-xs font-semibold text-white hover:bg-rose-500/20 hover:text-rose-200 transition-colors"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            <span>Sign out</span>
+          </button>
+        </div>
       </section>
 
       {/* Notification Preferences */}
@@ -220,7 +144,7 @@ export function SettingsView({
                     key={id}
                     className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-[#0D132B] px-3 py-2 text-xs"
                   >
-                    <span className="text-white">{u?.displayName ?? id}</span>
+                    <span className="text-white">{u?.displayName ?? u?.username ?? id}</span>
                     <button
                       type="button"
                       onClick={() => onUnblockUser(id)}
@@ -253,7 +177,7 @@ export function SettingsView({
                       className="rounded-xl border border-white/[0.06] bg-[#0D132B] p-3 text-xs text-slate-300"
                     >
                       <span className="font-semibold text-white">
-                        {target?.displayName ?? 'John Doe'}
+                        {target?.displayName ?? target?.username ?? 'Member'}
                       </span>{' '}
                       · {r.reason} · <span className="capitalize text-amber-300">{r.status}</span>
                     </li>
@@ -263,24 +187,6 @@ export function SettingsView({
           )}
         </div>
       </section>
-
-      {/* Local Workspace Reset */}
-      <div className="flex items-center justify-between rounded-2xl border border-white/[0.08] bg-[#121833] p-5">
-        <div>
-          <p className="text-sm font-semibold text-white">Reset Local Workspace</p>
-          <p className="text-xs text-slate-400">
-            Clear saved local data and reset everything back to 0.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={onResetDemo}
-          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.04] px-4 text-xs font-semibold text-slate-200 hover:bg-white/[0.08]"
-        >
-          <RotateCcw className="h-3.5 w-3.5" />
-          <span>Reset to 0</span>
-        </button>
-      </div>
     </div>
   );
 }

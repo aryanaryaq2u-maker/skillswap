@@ -4,6 +4,7 @@ import {
   Calendar,
   Compass,
   Database,
+  LogOut,
   Map,
   MessageSquare,
   Plus,
@@ -24,7 +25,7 @@ interface MobileNavProps {
   pendingTradesCount: number;
   unreadMessagesCount: number;
   activeUser: UserProfile;
-  authUserEmail: string | null;
+  onLogout: () => void;
 }
 
 const VIEW_TITLES: Record<AppView, string> = {
@@ -47,9 +48,10 @@ export function MobileNav({
   pendingTradesCount,
   unreadMessagesCount,
   activeUser,
-  authUserEmail,
+  onLogout,
 }: MobileNavProps) {
   const [moreOpen, setMoreOpen] = useState(false);
+  const displayLabel = activeUser.displayName || activeUser.username || 'Member';
 
   const navigate = (view: AppView) => {
     onSelectView(view);
@@ -82,7 +84,7 @@ export function MobileNav({
           className="flex min-h-[44px] min-w-[44px] items-center justify-end justify-self-end"
         >
           <Avatar
-            name={activeUser.displayName || 'John Doe'}
+            name={displayLabel}
             src={activeUser.photoURL}
             size="xs"
             availableNow={activeUser.availableNow}
@@ -185,19 +187,15 @@ export function MobileNav({
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
                 <Avatar
-                  name={activeUser.displayName || 'John Doe'}
+                  name={displayLabel}
                   src={activeUser.photoURL}
                   size="sm"
                   availableNow={activeUser.availableNow}
                 />
                 <div>
-                  <p className="text-sm font-semibold text-white">
-                    {activeUser.displayName || 'John Doe'}
-                  </p>
+                  <p className="text-sm font-semibold text-white">{displayLabel}</p>
                   <p className="text-xs text-slate-400">
-                    {authUserEmail
-                      ? authUserEmail
-                      : `${activeUser.profileComplete}% profile complete`}
+                    @{activeUser.username} · {activeUser.profileComplete}% profile complete
                   </p>
                 </div>
               </div>
@@ -239,17 +237,28 @@ export function MobileNav({
               })}
             </div>
 
-            <div className="pt-2 border-t border-white/[0.08]">
+            <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-white/[0.08]">
               <button
                 type="button"
                 onClick={() => {
                   setMoreOpen(false);
                   onOpenSqlModal();
                 }}
-                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-violet-500/30 bg-violet-600/15 text-sm font-medium text-violet-200"
+                className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-violet-500/30 bg-violet-600/15 text-xs font-medium text-violet-200"
               >
                 <Database className="h-4 w-4" />
-                <span>Supabase SQL Editor Code</span>
+                <span>SQL Setup</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreOpen(false);
+                  onLogout();
+                }}
+                className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 text-xs font-semibold text-rose-200"
+              >
+                <LogOut className="h-4 w-4" />
+                <span>Sign out</span>
               </button>
             </div>
           </div>

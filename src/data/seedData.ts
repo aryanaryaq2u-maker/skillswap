@@ -22,12 +22,12 @@ export const AVAILABILITY_SLOTS = [
 ];
 
 export function createBlankUserProfile(overrides?: Partial<UserProfile>): UserProfile {
+  const uname = overrides?.username ?? '';
   return {
-    id: overrides?.id || '00000000-0000-4000-8000-000000000001',
+    id: overrides?.id || crypto.randomUUID(),
     authUserId: overrides?.authUserId,
-    displayName: overrides?.displayName ?? 'John Doe',
-    email: overrides?.email ?? '',
-    emailVerified: overrides?.emailVerified ?? false,
+    username: uname,
+    displayName: overrides?.displayName ?? uname,
     photoURL: overrides?.photoURL ?? '',
     bio: overrides?.bio ?? '',
     languages: overrides?.languages ?? [],
@@ -44,7 +44,7 @@ export function createBlankUserProfile(overrides?: Partial<UserProfile>): UserPr
     ratingAvg: overrides?.ratingAvg ?? 0,
     ratingCount: overrides?.ratingCount ?? 0,
     completedSwaps: overrides?.completedSwaps ?? 0,
-    profileComplete: overrides?.profileComplete ?? 15,
+    profileComplete: overrides?.profileComplete ?? 25,
     isDemo: false,
     createdAt: overrides?.createdAt ?? new Date().toISOString(),
   };

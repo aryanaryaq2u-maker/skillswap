@@ -23,9 +23,10 @@ export interface SkillItem {
 export interface UserProfile {
   id: string;
   authUserId?: string;
+  username: string;
   displayName: string;
-  email: string;
-  emailVerified: boolean;
+  email?: string;
+  emailVerified?: boolean;
   photoURL: string;
   bio: string;
   languages: string[];

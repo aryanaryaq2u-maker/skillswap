@@ -1,6 +1,7 @@
 -- ============================================================================
--- SkillSwap Supabase PostgreSQL Schema & Row-Level Security (RLS)
--- Paste this entire script into the Supabase Dashboard -> SQL Editor -> Run
+-- SkillSwap Supabase PostgreSQL Schema, Username/Password Auth & RLS
+-- Paste this entire script into Supabase Dashboard -> SQL Editor -> Run
+-- Clean zero-start setup: zero email rate limits, zero pre-seeded rows.
 -- ============================================================================
 
 create extension if not exists "pgcrypto";
@@ -9,13 +10,14 @@ create extension if not exists "pgcrypto";
 create table if not exists public.profiles (
   id uuid primary key default gen_random_uuid(),
   auth_user_id uuid unique references auth.users(id) on delete cascade,
+  username text unique,
   display_name text not null,
   email text,
   email_verified boolean not null default false,
   photo_url text,
   bio text not null default '',
-  languages text[] not null default array['English'],
-  location_label text not null default 'Remote',
+  languages text[] not null default array[]::text[],
+  location_label text not null default '',
   location_visibility text not null default 'city' check (location_visibility in ('city', 'region', 'hidden')),
   distance_km integer,
   teaching_skills jsonb not null default '[]'::jsonb,
@@ -23,18 +25,36 @@ create table if not exists public.profiles (
   availability text[] not null default array[]::text[],
   available_now boolean not null default false,
   session_formats text[] not null default array['online'],
-  preferred_style text not null default 'Hands-on project walkthroughs',
+  preferred_style text not null default '',
   learning_goals text not null default '',
   rating_avg numeric(3,2) not null default 0.00,
   rating_count integer not null default 0,
   completed_swaps integer not null default 0,
-  profile_complete integer not null default 0,
+  profile_complete integer not null default 25,
   is_demo boolean not null default false,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
--- 2. SKILLS CATALOG
+alter table public.profiles add column if not exists username text unique;
+
+-- 2. USERNAME + PASSWORD ACCOUNTS & SESSIONS (NO EMAIL REQUIRED / NO RATE LIMIT)
+create table if not exists public.app_accounts (
+  id uuid primary key default gen_random_uuid(),
+  username text not null unique,
+  password_hash text not null,
+  profile_id uuid not null unique references public.profiles(id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.app_sessions (
+  token_hash text primary key,
+  profile_id uuid not null references public.profiles(id) on delete cascade,
+  expires_at timestamptz not null default (now() + interval '30 days'),
+  created_at timestamptz not null default now()
+);
+
+-- 3. SKILLS CATALOG
 create table if not exists public.skills (
   id uuid primary key default gen_random_uuid(),
   name text not null unique,
@@ -43,7 +63,7 @@ create table if not exists public.skills (
   aliases text[] not null default array[]::text[]
 );
 
--- 3. TRADES (RECIPROCAL SKILL EXCHANGES)
+-- 4. TRADES (RECIPROCAL SKILL EXCHANGES)
 create table if not exists public.trades (
   id uuid primary key default gen_random_uuid(),
   requester_id uuid not null references public.profiles(id) on delete cascade,
@@ -63,7 +83,7 @@ create table if not exists public.trades (
   updated_at timestamptz not null default now()
 );
 
--- 4. CONVERSATIONS & MESSAGES
+-- 5. CONVERSATIONS & MESSAGES
 create table if not exists public.conversations (
   id uuid primary key default gen_random_uuid(),
   trade_id uuid unique not null references public.trades(id) on delete cascade,
@@ -83,7 +103,7 @@ create table if not exists public.messages (
   created_at timestamptz not null default now()
 );
 
--- 5. SESSIONS
+-- 6. SESSIONS
 create table if not exists public.sessions (
   id uuid primary key default gen_random_uuid(),
   trade_id uuid not null references public.trades(id) on delete cascade,
@@ -98,7 +118,7 @@ create table if not exists public.sessions (
   created_at timestamptz not null default now()
 );
 
--- 6. REVIEWS (ONLY FOR COMPLETED TRADES, ONE REVIEW PER REVIEWER PER TRADE)
+-- 7. REVIEWS
 create table if not exists public.reviews (
   id uuid primary key default gen_random_uuid(),
   trade_id uuid not null references public.trades(id) on delete cascade,
@@ -113,7 +133,7 @@ create table if not exists public.reviews (
   unique (trade_id, reviewer_id)
 );
 
--- 7. LEARNING ROADMAPS
+-- 8. LEARNING ROADMAPS
 create table if not exists public.roadmaps (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references public.profiles(id) on delete cascade,
@@ -131,7 +151,7 @@ create table if not exists public.roadmaps (
   updated_at timestamptz not null default now()
 );
 
--- 8. COMMUNITY CHALLENGES & ENTRIES
+-- 9. COMMUNITY CHALLENGES & ENTRIES
 create table if not exists public.challenges (
   id uuid primary key default gen_random_uuid(),
   title text not null,
@@ -154,7 +174,7 @@ create table if not exists public.challenge_entries (
   unique (challenge_id, user_id)
 );
 
--- 9. BOOKMARKS, REPORTS & BLOCKED USERS
+-- 10. BOOKMARKS, REPORTS & BLOCKED USERS
 create table if not exists public.bookmarks (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references public.profiles(id) on delete cascade,
@@ -181,18 +201,10 @@ create table if not exists public.blocked_users (
   unique (user_id, blocked_user_id)
 );
 
--- Helper function: map auth.uid() -> profile id
-create or replace function public.current_profile_id()
-returns uuid
-language sql
-stable
-security definer
-as $$
-  select id from public.profiles where auth_user_id = auth.uid() limit 1;
-$$;
-
--- Enable RLS
+-- Enable RLS on every table
 alter table public.profiles enable row level security;
+alter table public.app_accounts enable row level security;
+alter table public.app_sessions enable row level security;
 alter table public.skills enable row level security;
 alter table public.trades enable row level security;
 alter table public.conversations enable row level security;
@@ -206,120 +218,572 @@ alter table public.bookmarks enable row level security;
 alter table public.reports enable row level security;
 alter table public.blocked_users enable row level security;
 
--- RLS Policies
--- Profiles: readable by everyone (public discovery, no sensitive coords/passwords), writable only by owner
+-- Lock down private auth tables completely from direct REST access
+drop policy if exists "app_accounts_deny_all" on public.app_accounts;
+create policy "app_accounts_deny_all" on public.app_accounts for all using (false) with check (false);
+
+drop policy if exists "app_sessions_deny_all" on public.app_sessions;
+create policy "app_sessions_deny_all" on public.app_sessions for all using (false) with check (false);
+
 drop policy if exists "profiles_select_all" on public.profiles;
 create policy "profiles_select_all" on public.profiles for select using (true);
 
-drop policy if exists "profiles_insert_own" on public.profiles;
-create policy "profiles_insert_own" on public.profiles for insert
-  with check (auth.uid() = auth_user_id);
-
-drop policy if exists "profiles_update_own" on public.profiles;
-create policy "profiles_update_own" on public.profiles for update
-  using (auth.uid() = auth_user_id)
-  with check (auth.uid() = auth_user_id);
-
--- Skills & Challenges: public read
 drop policy if exists "skills_select_all" on public.skills;
 create policy "skills_select_all" on public.skills for select using (true);
 
 drop policy if exists "challenges_select_all" on public.challenges;
 create policy "challenges_select_all" on public.challenges for select using (true);
 
-drop policy if exists "challenges_insert_auth" on public.challenges;
-create policy "challenges_insert_auth" on public.challenges for insert
-  with check (auth.role() = 'authenticated');
-
--- Trades: only participants can read or update; requester can create
-drop policy if exists "trades_select_participant" on public.trades;
-create policy "trades_select_participant" on public.trades for select
-  using (public.current_profile_id() in (requester_id, recipient_id));
-
-drop policy if exists "trades_insert_requester" on public.trades;
-create policy "trades_insert_requester" on public.trades for insert
-  with check (public.current_profile_id() = requester_id);
-
-drop policy if exists "trades_update_participant" on public.trades;
-create policy "trades_update_participant" on public.trades for update
-  using (public.current_profile_id() in (requester_id, recipient_id));
-
--- Conversations & Messages: only participants
-drop policy if exists "conversations_participant" on public.conversations;
-create policy "conversations_participant" on public.conversations for all
-  using (public.current_profile_id() = any(participant_ids))
-  with check (public.current_profile_id() = any(participant_ids));
-
-drop policy if exists "messages_participant" on public.messages;
-create policy "messages_participant" on public.messages for all
-  using (
-    exists (
-      select 1 from public.conversations c
-      where c.id = conversation_id and public.current_profile_id() = any(c.participant_ids)
-    )
-  )
-  with check (
-    public.current_profile_id() = sender_id and
-    exists (
-      select 1 from public.conversations c
-      where c.id = conversation_id and public.current_profile_id() = any(c.participant_ids)
-    )
-  );
-
--- Sessions: only trade participants
-drop policy if exists "sessions_participant" on public.sessions;
-create policy "sessions_participant" on public.sessions for all
-  using (public.current_profile_id() = any(participant_ids))
-  with check (public.current_profile_id() = any(participant_ids));
-
--- Reviews: public read; insert ONLY by trade participant after trade is completed
 drop policy if exists "reviews_select_all" on public.reviews;
 create policy "reviews_select_all" on public.reviews for select using (true);
 
-drop policy if exists "reviews_insert_completed_participant" on public.reviews;
-create policy "reviews_insert_completed_participant" on public.reviews for insert
-  with check (
-    public.current_profile_id() = reviewer_id and
-    exists (
-      select 1 from public.trades t
-      where t.id = trade_id
-        and t.status = 'completed'
-        and public.current_profile_id() in (t.requester_id, t.recipient_id)
-        and reviewee_id in (t.requester_id, t.recipient_id)
-        and reviewee_id <> reviewer_id
-    )
+-- Helper: Verify session token -> profile_id
+create or replace function public.verify_app_session(p_session_token text)
+returns uuid
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_hash text;
+  v_profile_id uuid;
+begin
+  if p_session_token is null or length(trim(p_session_token)) < 16 then
+    return null;
+  end if;
+  v_hash := encode(digest(p_session_token, 'sha256'), 'hex');
+  select profile_id into v_profile_id
+  from public.app_sessions
+  where token_hash = v_hash and expires_at > now()
+  limit 1;
+  return v_profile_id;
+end;
+$$;
+
+-- Readiness probe for Username + Password Auth
+create or replace function public.skillswap_auth_ready()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, extensions
+as $$
+  select true;
+$$;
+
+-- Register with Username + Password (zero email rate limit)
+create or replace function public.skillswap_register_user(
+  p_username text,
+  p_password text,
+  p_display_name text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_username text := lower(trim(coalesce(p_username, '')));
+  v_display text := trim(coalesce(p_display_name, ''));
+  v_profile public.profiles;
+  v_token text;
+  v_token_hash text;
+begin
+  if v_username !~ '^[a-z0-9_.-]{3,24}$' then
+    raise exception 'Username must be 3-24 characters using letters, numbers, underscores, dots, or hyphens.';
+  end if;
+  if length(coalesce(p_password, '')) < 6 then
+    raise exception 'Password must be at least 6 characters long.';
+  end if;
+  if exists (select 1 from public.app_accounts where username = v_username) then
+    raise exception 'Username "%" is already taken.', v_username;
+  end if;
+  if v_display = '' then
+    v_display := v_username;
+  end if;
+
+  insert into public.profiles (username, display_name, profile_complete)
+  values (v_username, v_display, 25)
+  returning * into v_profile;
+
+  insert into public.app_accounts (username, password_hash, profile_id)
+  values (v_username, crypt(p_password, gen_salt('bf', 10)), v_profile.id);
+
+  v_token := encode(gen_random_bytes(32), 'hex');
+  v_token_hash := encode(digest(v_token, 'sha256'), 'hex');
+  insert into public.app_sessions (token_hash, profile_id)
+  values (v_token_hash, v_profile.id);
+
+  return jsonb_build_object(
+    'session_token', v_token,
+    'profile', to_jsonb(v_profile)
   );
+end;
+$$;
 
--- Roadmaps, Bookmarks, Challenge Entries, Reports, Blocked Users: owner scoped
-drop policy if exists "roadmaps_owner" on public.roadmaps;
-create policy "roadmaps_owner" on public.roadmaps for all
-  using (public.current_profile_id() = user_id)
-  with check (public.current_profile_id() = user_id);
+-- Login with Username + Password
+create or replace function public.skillswap_login_user(
+  p_username text,
+  p_password text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_username text := lower(trim(coalesce(p_username, '')));
+  v_acc public.app_accounts;
+  v_profile public.profiles;
+  v_token text;
+  v_token_hash text;
+begin
+  select * into v_acc
+  from public.app_accounts
+  where username = v_username
+  limit 1;
 
-drop policy if exists "bookmarks_owner" on public.bookmarks;
-create policy "bookmarks_owner" on public.bookmarks for all
-  using (public.current_profile_id() = user_id)
-  with check (public.current_profile_id() = user_id);
+  if not found or v_acc.password_hash <> crypt(coalesce(p_password, ''), v_acc.password_hash) then
+    raise exception 'Invalid username or password.';
+  end if;
 
-drop policy if exists "challenge_entries_select_all" on public.challenge_entries;
-create policy "challenge_entries_select_all" on public.challenge_entries for select using (true);
+  select * into v_profile from public.profiles where id = v_acc.profile_id limit 1;
+  v_token := encode(gen_random_bytes(32), 'hex');
+  v_token_hash := encode(digest(v_token, 'sha256'), 'hex');
+  insert into public.app_sessions (token_hash, profile_id)
+  values (v_token_hash, v_profile.id);
 
-drop policy if exists "challenge_entries_insert_own" on public.challenge_entries;
-create policy "challenge_entries_insert_own" on public.challenge_entries for insert
-  with check (public.current_profile_id() = user_id);
+  return jsonb_build_object(
+    'session_token', v_token,
+    'profile', to_jsonb(v_profile)
+  );
+end;
+$$;
 
-drop policy if exists "reports_insert_own" on public.reports;
-create policy "reports_insert_own" on public.reports for insert
-  with check (public.current_profile_id() = reporter_id);
+-- Logout session
+create or replace function public.skillswap_logout_user(p_session_token text)
+returns boolean
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+begin
+  delete from public.app_sessions
+  where token_hash = encode(digest(coalesce(p_session_token, ''), 'sha256'), 'hex');
+  return true;
+end;
+$$;
 
-drop policy if exists "reports_select_own" on public.reports;
-create policy "reports_select_own" on public.reports for select
-  using (public.current_profile_id() = reporter_id);
+-- Fetch full authenticated user workspace
+create or replace function public.skillswap_fetch_workspace(p_session_token text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_uid uuid := public.verify_app_session(p_session_token);
+begin
+  if v_uid is null then
+    raise exception 'Unauthorized session.';
+  end if;
 
-drop policy if exists "blocked_users_owner" on public.blocked_users;
-create policy "blocked_users_owner" on public.blocked_users for all
-  using (public.current_profile_id() = user_id)
-  with check (public.current_profile_id() = user_id);
+  return jsonb_build_object(
+    'activeUser', (select to_jsonb(p) from public.profiles p where p.id = v_uid),
+    'profiles', coalesce((select jsonb_agg(to_jsonb(p) order by p.created_at desc) from public.profiles p), '[]'::jsonb),
+    'trades', coalesce((select jsonb_agg(to_jsonb(t) order by t.updated_at desc) from public.trades t where v_uid in (t.requester_id, t.recipient_id)), '[]'::jsonb),
+    'conversations', coalesce((select jsonb_agg(to_jsonb(c) order by c.last_message_at desc) from public.conversations c where v_uid = any(c.participant_ids)), '[]'::jsonb),
+    'messages', coalesce((
+      select jsonb_agg(to_jsonb(m) order by m.created_at asc)
+      from public.messages m
+      join public.conversations c on c.id = m.conversation_id
+      where v_uid = any(c.participant_ids)
+    ), '[]'::jsonb),
+    'sessions', coalesce((select jsonb_agg(to_jsonb(s) order by s.start_at asc) from public.sessions s where v_uid = any(s.participant_ids)), '[]'::jsonb),
+    'reviews', coalesce((select jsonb_agg(to_jsonb(r) order by r.created_at desc) from public.reviews r), '[]'::jsonb),
+    'roadmaps', coalesce((select jsonb_agg(to_jsonb(rm) order by rm.created_at desc) from public.roadmaps rm where rm.user_id = v_uid), '[]'::jsonb),
+    'challenges', coalesce((select jsonb_agg(to_jsonb(ch) order by ch.start_at desc) from public.challenges ch), '[]'::jsonb),
+    'challengeEntries', coalesce((select jsonb_agg(to_jsonb(ce) order by ce.created_at desc) from public.challenge_entries ce), '[]'::jsonb),
+    'bookmarks', coalesce((select jsonb_agg(b.target_user_id) from public.bookmarks b where b.user_id = v_uid), '[]'::jsonb),
+    'blockedIds', coalesce((select jsonb_agg(bu.blocked_user_id) from public.blocked_users bu where bu.user_id = v_uid), '[]'::jsonb),
+    'reports', coalesce((select jsonb_agg(to_jsonb(rp) order by rp.created_at desc) from public.reports rp where rp.reporter_id = v_uid), '[]'::jsonb)
+  );
+end;
+$$;
 
--- Clean zero-start schema: tables start empty with no pre-seeded rows.
+-- Save own profile
+create or replace function public.skillswap_save_profile(p_session_token text, p_profile jsonb)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_uid uuid := public.verify_app_session(p_session_token);
+  v_row public.profiles;
+begin
+  if v_uid is null then
+    raise exception 'Unauthorized session.';
+  end if;
 
+  update public.profiles
+  set
+    display_name = coalesce(nullif(trim(p_profile->>'displayName'), ''), display_name),
+    bio = coalesce(p_profile->>'bio', bio),
+    photo_url = coalesce(p_profile->>'photoURL', photo_url),
+    languages = coalesce((select array_agg(x) from jsonb_array_elements_text(p_profile->'languages') as x), languages),
+    location_label = coalesce(p_profile->>'locationLabel', location_label),
+    location_visibility = coalesce(p_profile->>'locationVisibility', location_visibility),
+    teaching_skills = coalesce(p_profile->'teachingSkills', teaching_skills),
+    learning_skills = coalesce(p_profile->'learningSkills', learning_skills),
+    availability = coalesce((select array_agg(x) from jsonb_array_elements_text(p_profile->'availability') as x), availability),
+    available_now = coalesce((p_profile->>'availableNow')::boolean, available_now),
+    session_formats = coalesce((select array_agg(x) from jsonb_array_elements_text(p_profile->'sessionFormats') as x), session_formats),
+    preferred_style = coalesce(p_profile->>'preferredStyle', preferred_style),
+    learning_goals = coalesce(p_profile->>'learningGoals', learning_goals),
+    profile_complete = coalesce((p_profile->>'profileComplete')::integer, profile_complete),
+    updated_at = now()
+  where id = v_uid
+  returning * into v_row;
+
+  return to_jsonb(v_row);
+end;
+$$;
+
+-- Save trade (must be requester or existing participant)
+create or replace function public.skillswap_save_trade(p_session_token text, p_trade jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_uid uuid := public.verify_app_session(p_session_token);
+  v_req uuid := (p_trade->>'requesterId')::uuid;
+  v_rec uuid := (p_trade->>'recipientId')::uuid;
+begin
+  if v_uid is null or v_uid not in (v_req, v_rec) then
+    raise exception 'Unauthorized trade write.';
+  end if;
+
+  insert into public.trades (
+    id, requester_id, recipient_id, requester_teach_skill, requester_learn_skill,
+    recipient_teach_skill, recipient_learn_skill, goal, session_count,
+    session_minutes, format, status, completed_sessions, notes, updated_at
+  ) values (
+    (p_trade->>'id')::uuid, v_req, v_rec,
+    p_trade->>'requesterTeachSkill', p_trade->>'requesterLearnSkill',
+    p_trade->>'recipientTeachSkill', p_trade->>'recipientLearnSkill',
+    coalesce(p_trade->>'goal', ''),
+    coalesce((p_trade->>'sessionCount')::integer, 2),
+    coalesce((p_trade->>'sessionMinutes')::integer, 45),
+    coalesce(p_trade->>'format', 'online'),
+    coalesce(p_trade->>'status', 'pending'),
+    coalesce((p_trade->>'completedSessions')::integer, 0),
+    coalesce(p_trade->>'notes', ''),
+    now()
+  )
+  on conflict (id) do update set
+    status = excluded.status,
+    session_count = excluded.session_count,
+    session_minutes = excluded.session_minutes,
+    goal = excluded.goal,
+    completed_sessions = excluded.completed_sessions,
+    notes = excluded.notes,
+    updated_at = now()
+  where v_uid in (public.trades.requester_id, public.trades.recipient_id);
+end;
+$$;
+
+-- Save conversation
+create or replace function public.skillswap_save_conversation(p_session_token text, p_conv jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_uid uuid := public.verify_app_session(p_session_token);
+  v_participants uuid[] := (select array_agg(x::uuid) from jsonb_array_elements_text(p_conv->'participantIds') as x);
+begin
+  if v_uid is null or not (v_uid = any(v_participants)) then
+    raise exception 'Unauthorized conversation write.';
+  end if;
+
+  insert into public.conversations (id, trade_id, participant_ids, last_message, last_message_at)
+  values (
+    (p_conv->>'id')::uuid,
+    (p_conv->>'tradeId')::uuid,
+    v_participants,
+    coalesce(p_conv->>'lastMessage', ''),
+    coalesce((p_conv->>'lastMessageAt')::timestamptz, now())
+  )
+  on conflict (id) do update set
+    last_message = excluded.last_message,
+    last_message_at = excluded.last_message_at;
+end;
+$$;
+
+-- Insert message
+create or replace function public.skillswap_insert_message(p_session_token text, p_msg jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_uid uuid := public.verify_app_session(p_session_token);
+begin
+  if v_uid is null or v_uid <> (p_msg->>'senderId')::uuid then
+    raise exception 'Unauthorized message write.';
+  end if;
+
+  insert into public.messages (id, conversation_id, sender_id, text, message_type, session_id, read_by, created_at)
+  values (
+    (p_msg->>'id')::uuid,
+    (p_msg->>'conversationId')::uuid,
+    v_uid,
+    coalesce(p_msg->>'text', ''),
+    coalesce(p_msg->>'messageType', 'text'),
+    nullif(p_msg->>'sessionId', '')::uuid,
+    array[v_uid],
+    coalesce((p_msg->>'createdAt')::timestamptz, now())
+  )
+  on conflict (id) do nothing;
+end;
+$$;
+
+-- Save session
+create or replace function public.skillswap_save_session(p_session_token text, p_session jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_uid uuid := public.verify_app_session(p_session_token);
+  v_participants uuid[] := (select array_agg(x::uuid) from jsonb_array_elements_text(p_session->'participantIds') as x);
+begin
+  if v_uid is null or not (v_uid = any(v_participants)) then
+    raise exception 'Unauthorized session write.';
+  end if;
+
+  insert into public.sessions (id, trade_id, participant_ids, proposed_by, start_at, timezone, duration_minutes, status, meeting_mode, notes)
+  values (
+    (p_session->>'id')::uuid,
+    (p_session->>'tradeId')::uuid,
+    v_participants,
+    (p_session->>'proposedBy')::uuid,
+    (p_session->>'startAt')::timestamptz,
+    coalesce(p_session->>'timezone', 'UTC'),
+    coalesce((p_session->>'durationMinutes')::integer, 45),
+    coalesce(p_session->>'status', 'proposed'),
+    coalesce(p_session->>'meetingMode', 'online'),
+    coalesce(p_session->>'notes', '')
+  )
+  on conflict (id) do update set
+    status = excluded.status,
+    start_at = excluded.start_at,
+    proposed_by = excluded.proposed_by;
+end;
+$$;
+
+-- Insert review
+create or replace function public.skillswap_insert_review(p_session_token text, p_review jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_uid uuid := public.verify_app_session(p_session_token);
+begin
+  if v_uid is null or v_uid <> (p_review->>'reviewerId')::uuid then
+    raise exception 'Unauthorized review write.';
+  end if;
+
+  insert into public.reviews (id, trade_id, reviewer_id, reviewee_id, rating, clarity, reliability, comment, goals_achieved)
+  values (
+    (p_review->>'id')::uuid,
+    (p_review->>'tradeId')::uuid,
+    v_uid,
+    (p_review->>'revieweeId')::uuid,
+    (p_review->>'rating')::integer,
+    (p_review->>'clarity')::integer,
+    (p_review->>'reliability')::integer,
+    p_review->>'comment',
+    coalesce((p_review->>'goalsAchieved')::boolean, true)
+  );
+end;
+$$;
+
+-- Save roadmap
+create or replace function public.skillswap_save_roadmap(p_session_token text, p_roadmap jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_uid uuid := public.verify_app_session(p_session_token);
+begin
+  if v_uid is null then
+    raise exception 'Unauthorized roadmap write.';
+  end if;
+
+  insert into public.roadmaps (
+    id, user_id, trade_id, skill_name, current_level, target_goal,
+    hours_per_week, title, duration_weeks, milestones, first_session_plan, disclaimer, updated_at
+  ) values (
+    (p_roadmap->>'id')::uuid,
+    v_uid,
+    nullif(p_roadmap->>'tradeId', '')::uuid,
+    p_roadmap->>'skillName',
+    coalesce(p_roadmap->>'currentLevel', 'Beginner'),
+    p_roadmap->>'targetGoal',
+    coalesce((p_roadmap->>'hoursPerWeek')::integer, 3),
+    p_roadmap->>'title',
+    coalesce((p_roadmap->>'durationWeeks')::integer, 4),
+    coalesce(p_roadmap->'milestones', '[]'::jsonb),
+    coalesce(p_roadmap->'firstSessionPlan', '[]'::jsonb),
+    coalesce(p_roadmap->>'disclaimer', 'Adapt this plan with your learning partner.'),
+    now()
+  )
+  on conflict (id) do update set
+    milestones = excluded.milestones,
+    updated_at = now()
+  where public.roadmaps.user_id = v_uid;
+end;
+$$;
+
+-- Toggle bookmark
+create or replace function public.skillswap_toggle_bookmark(p_session_token text, p_target_user_id uuid, p_bookmarked boolean)
+returns void
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_uid uuid := public.verify_app_session(p_session_token);
+begin
+  if v_uid is null then
+    raise exception 'Unauthorized bookmark write.';
+  end if;
+
+  if p_bookmarked then
+    insert into public.bookmarks (user_id, target_user_id)
+    values (v_uid, p_target_user_id)
+    on conflict (user_id, target_user_id) do nothing;
+  else
+    delete from public.bookmarks
+    where user_id = v_uid and target_user_id = p_target_user_id;
+  end if;
+end;
+$$;
+
+-- Create challenge
+create or replace function public.skillswap_insert_challenge(p_session_token text, p_challenge jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_uid uuid := public.verify_app_session(p_session_token);
+begin
+  if v_uid is null then
+    raise exception 'Unauthorized challenge write.';
+  end if;
+
+  insert into public.challenges (id, title, description, skill_tags, start_at, end_at, badge_name, active)
+  values (
+    (p_challenge->>'id')::uuid,
+    p_challenge->>'title',
+    p_challenge->>'description',
+    coalesce((select array_agg(x) from jsonb_array_elements_text(p_challenge->'skillTags') as x), array['General']),
+    coalesce((p_challenge->>'startAt')::timestamptz, now()),
+    coalesce((p_challenge->>'endAt')::timestamptz, now() + interval '7 days'),
+    coalesce(p_challenge->>'badgeName', 'Skill Builder'),
+    coalesce((p_challenge->>'active')::boolean, true)
+  );
+end;
+$$;
+
+-- Submit challenge entry
+create or replace function public.skillswap_upsert_challenge_entry(p_session_token text, p_entry jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_uid uuid := public.verify_app_session(p_session_token);
+begin
+  if v_uid is null then
+    raise exception 'Unauthorized challenge entry write.';
+  end if;
+
+  insert into public.challenge_entries (id, challenge_id, user_id, submission_text, proof_url, status)
+  values (
+    (p_entry->>'id')::uuid,
+    (p_entry->>'challengeId')::uuid,
+    v_uid,
+    p_entry->>'submissionText',
+    nullif(p_entry->>'proofNotes', ''),
+    coalesce(p_entry->>'status', 'verified')
+  )
+  on conflict (challenge_id, user_id) do update set
+    submission_text = excluded.submission_text,
+    proof_url = excluded.proof_url,
+    status = excluded.status;
+end;
+$$;
+
+-- Reports & Blocks
+create or replace function public.skillswap_insert_report(p_session_token text, p_report jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_uid uuid := public.verify_app_session(p_session_token);
+begin
+  if v_uid is null then
+    raise exception 'Unauthorized report write.';
+  end if;
+
+  insert into public.reports (id, reporter_id, reported_user_id, reason, details, status)
+  values (
+    (p_report->>'id')::uuid,
+    v_uid,
+    (p_report->>'reportedUserId')::uuid,
+    p_report->>'reason',
+    coalesce(p_report->>'details', ''),
+    'open'
+  );
+end;
+$$;
+
+create or replace function public.skillswap_toggle_block(p_session_token text, p_target_user_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_uid uuid := public.verify_app_session(p_session_token);
+begin
+  if v_uid is null then
+    raise exception 'Unauthorized block update.';
+  end if;
+
+  if exists (select 1 from public.blocked_users where user_id = v_uid and blocked_user_id = p_target_user_id) then
+    delete from public.blocked_users where user_id = v_uid and blocked_user_id = p_target_user_id;
+  else
+    insert into public.blocked_users (user_id, blocked_user_id) values (v_uid, p_target_user_id);
+  end if;
+end;
+$$;
+
+-- Clean zero-start schema: tables start completely empty with zero pre-seeded accounts or records.

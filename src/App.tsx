@@ -1,5 +1,6 @@
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { AuthGate } from './components/AuthGate';
 import { BookmarksView, ChallengesView } from './components/BookmarksChallengesViews';
 import { DiscoverView } from './components/DiscoverView';
 import { ExchangeBuilderModal } from './components/ExchangeBuilderModal';
@@ -79,6 +80,53 @@ export default function App() {
     setExchangeOpen(true);
   };
 
+  const toastStack = (
+    <div
+      aria-live="polite"
+      className="fixed bottom-20 right-4 md:bottom-5 md:right-5 z-50 flex flex-col gap-2 max-w-sm"
+    >
+      {store.toasts.map((toast) => (
+        <div
+          key={toast.id}
+          className="flex items-center gap-2.5 rounded-2xl border border-white/10 bg-[#141C3B]/95 px-4 py-3 text-xs font-medium text-white shadow-xl backdrop-blur-md"
+        >
+          {toast.type === 'success' ? (
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+          ) : toast.type === 'error' ? (
+            <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+          ) : (
+            <Info className="h-4 w-4 shrink-0 text-violet-300" />
+          )}
+          <span className="flex-1">{toast.message}</span>
+          <button
+            type="button"
+            onClick={() => store.dismissToast(toast.id)}
+            aria-label="Dismiss notification"
+            className="text-slate-400 hover:text-white"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+
+  if (!store.isAuthenticated) {
+    return (
+      <>
+        <AuthGate
+          onLogin={store.loginWithUsername}
+          onSignup={store.signupWithUsername}
+          onOpenSqlModal={() => setSqlModalOpen(true)}
+          supabaseConfigured={store.supabaseConfigured}
+          authSchemaReady={store.authSchemaReady}
+        />
+        {sqlModalOpen && <SupabaseModal onClose={() => setSqlModalOpen(false)} />}
+        {toastStack}
+      </>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-gradient-to-br from-[#090D1E] via-[#0C1127] to-[#111633] text-slate-100 flex flex-col md:flex-row">
       {/* Desktop Left Sidebar */}
@@ -91,8 +139,8 @@ export default function App() {
         pendingTradesCount={pendingTradesCount}
         unreadMessagesCount={unreadMessagesCount}
         activeUser={store.activeUser}
-        authUserEmail={store.authUserEmail}
         onOpenSqlModal={() => setSqlModalOpen(true)}
+        onLogout={store.logout}
       />
 
       {/* Mobile Header + Social-Style Bottom Navigation Bar */}
@@ -104,7 +152,7 @@ export default function App() {
         pendingTradesCount={pendingTradesCount}
         unreadMessagesCount={unreadMessagesCount}
         activeUser={store.activeUser}
-        authUserEmail={store.authUserEmail}
+        onLogout={store.logout}
       />
 
       {/* Main Content Area (padded bottom on mobile for fixed bottom nav) */}
@@ -218,14 +266,13 @@ export default function App() {
               blockedIds={store.activeBlockedIds}
               reports={store.reports}
               notificationPrefs={store.notificationPrefs}
-              supabaseConnected={store.supabaseConnected}
-              authUserEmail={store.authUserEmail}
+              storageMode={store.storageMode}
+              supabaseConfigured={store.supabaseConfigured}
+              authSchemaReady={store.authSchemaReady}
               onUpdatePrefs={store.updateNotificationPrefs}
               onUnblockUser={store.toggleBlockUser}
               onOpenSqlModal={() => setSqlModalOpen(true)}
-              onResetDemo={store.resetWorkspace}
-              onSignInSupabase={store.signInWithSupabase}
-              onSignOutSupabase={store.signOutSupabase}
+              onLogout={store.logout}
             />
           )}
         </div>
@@ -275,35 +322,7 @@ export default function App() {
       {/* Supabase SQL Modal */}
       {sqlModalOpen && <SupabaseModal onClose={() => setSqlModalOpen(false)} />}
 
-      {/* Toast Stack */}
-      <div
-        aria-live="polite"
-        className="fixed bottom-20 right-4 md:bottom-5 md:right-5 z-50 flex flex-col gap-2 max-w-sm"
-      >
-        {store.toasts.map((toast) => (
-          <div
-            key={toast.id}
-            className="flex items-center gap-2.5 rounded-2xl border border-white/10 bg-[#141C3B]/95 px-4 py-3 text-xs font-medium text-white shadow-xl backdrop-blur-md"
-          >
-            {toast.type === 'success' ? (
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
-            ) : toast.type === 'error' ? (
-              <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
-            ) : (
-              <Info className="h-4 w-4 shrink-0 text-violet-300" />
-            )}
-            <span className="flex-1">{toast.message}</span>
-            <button
-              type="button"
-              onClick={() => store.dismissToast(toast.id)}
-              aria-label="Dismiss notification"
-              className="text-slate-400 hover:text-white"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        ))}
-      </div>
+      {toastStack}
     </div>
   );
 }

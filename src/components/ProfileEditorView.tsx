@@ -179,7 +179,7 @@ export function ProfileEditorView({ activeUser, onSave }: ProfileEditorViewProps
                 required
                 value={form.displayName}
                 onChange={(e) => setForm((p) => ({ ...p, displayName: e.target.value }))}
-                placeholder="John Doe"
+                placeholder="Your display name"
                 className="w-full min-h-[40px] rounded-xl border border-white/10 bg-[#090D1E] px-3 text-sm text-white placeholder:text-slate-500"
               />
             </div>

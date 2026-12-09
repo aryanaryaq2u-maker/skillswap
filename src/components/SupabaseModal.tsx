@@ -11,6 +11,7 @@ export function SupabaseModal({ onClose }: SupabaseModalProps) {
   const [health, setHealth] = useState<{
     supabaseConfigured: boolean;
     schemaReady: boolean;
+    authSchemaReady: boolean;
     geminiConfigured: boolean;
   } | null>(null);
   const [checking, setChecking] = useState(false);
@@ -90,9 +91,9 @@ export function SupabaseModal({ onClose }: SupabaseModalProps) {
             </span>
             <span aria-hidden="true">·</span>
             <span>
-              Schema:{' '}
-              <strong className={health?.schemaReady ? 'text-emerald-300' : 'text-amber-300'}>
-                {health?.schemaReady ? 'Tables Ready' : 'Run SQL below'}
+              Username Auth RPCs:{' '}
+              <strong className={health?.authSchemaReady ? 'text-emerald-300' : 'text-amber-300'}>
+                {health?.authSchemaReady ? 'Ready' : 'Run SQL below'}
               </strong>
             </span>
             <span aria-hidden="true">·</span>

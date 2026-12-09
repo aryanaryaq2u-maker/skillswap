@@ -198,7 +198,7 @@ export function TradesView({
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div className="flex items-center gap-3.5">
                     <Avatar
-                      name={partner?.displayName ?? 'John Doe'}
+                      name={partner?.displayName ?? partner?.username ?? 'Partner'}
                       src={partner?.photoURL}
                       size="md"
                       availableNow={partner?.availableNow}
@@ -206,7 +206,7 @@ export function TradesView({
                     <div className="space-y-0.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <h2 className="font-display text-base font-semibold text-white">
-                          {partner?.displayName ?? 'John Doe'}
+                          {partner?.displayName ?? partner?.username ?? 'Partner'}
                         </h2>
                         <span className="text-xs text-slate-400">·</span>
                         <span className="text-xs font-medium capitalize text-violet-300">

@@ -99,12 +99,12 @@ export function ProfileDetailModal({
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="font-display text-xl font-bold text-white">
-                  {profile.displayName}
+                  {profile.displayName || profile.username}
                 </h2>
-                {profile.emailVerified && (
-                  <span className="inline-flex items-center gap-1 text-xs text-emerald-300 font-medium">
+                {profile.username && (
+                  <span className="inline-flex items-center gap-1 text-xs text-violet-300 font-medium">
                     <CheckCircle2 className="h-3.5 w-3.5" />
-                    Verified email
+                    @{profile.username}
                   </span>
                 )}
               </div>
@@ -269,7 +269,7 @@ export function ProfileDetailModal({
                   >
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-medium text-white">
-                        {reviewer?.displayName ?? 'John Doe'}
+                        {reviewer?.displayName ?? reviewer?.username ?? 'Skill Partner'}
                       </span>
                       <span className="text-amber-300 tabular-nums">
                         ★ {rev.rating}.0 · Clarity {rev.clarity}/5 · Reliability {rev.reliability}/5

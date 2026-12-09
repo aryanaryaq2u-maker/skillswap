@@ -61,10 +61,10 @@ export function BookmarksView({
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
-                  <Avatar name={p.displayName || 'John Doe'} src={p.photoURL} size="md" />
+                  <Avatar name={p.displayName || p.username || 'Partner'} src={p.photoURL} size="md" />
                   <div className="min-w-0">
                     <h2 className="font-display text-sm font-semibold text-white truncate">
-                      {p.displayName || 'John Doe'}
+                      {p.displayName || p.username || 'Partner'}
                     </h2>
                     <p className="text-xs text-violet-300 truncate">
                       Teaches {p.teachingSkills.map((s) => s.name).join(', ') || 'General skills'}
@@ -74,7 +74,7 @@ export function BookmarksView({
                 <button
                   type="button"
                   onClick={() => onToggleBookmark(p.id)}
-                  aria-label={`Remove ${p.displayName || 'John Doe'} from bookmarks`}
+                  aria-label={`Remove ${p.displayName || p.username || 'Partner'} from bookmarks`}
                   className="text-xs text-slate-400 hover:text-rose-300"
                 >
                   Remove

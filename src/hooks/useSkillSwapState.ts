@@ -1,21 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createBlankUserProfile } from '../data/seedData';
 import {
-  fetchSupabaseProfiles,
-  getSupabaseClient,
-  insertSupabaseChallenge,
-  insertSupabaseChallengeEntry,
-  insertSupabaseMessage,
-  insertSupabaseReport,
-  insertSupabaseReview,
-  isSupabaseClientConfigured,
-  saveSupabaseConversation,
-  saveSupabaseRoadmap,
-  saveSupabaseSession,
-  saveSupabaseTrade,
-  setSupabaseSchemaReady,
-  toggleSupabaseBookmark,
-  upsertSupabaseProfile,
+  apiLoginWithUsername,
+  apiLogoutSession,
+  apiSignupWithUsername,
+  setAuthBearerToken,
+  syncWorkspaceAction,
+  type AuthResponsePayload,
 } from '../lib/supabaseService';
 import type {
   ChallengeEntry,
@@ -37,10 +28,8 @@ import {
   validateRoadmapJson,
 } from '../utils/matching';
 
-const STORAGE_KEY = 'skillswap_state_v2';
-
-interface PersistedState {
-  activeUser: UserProfile;
+interface WorkspaceState {
+  activeUser: UserProfile | null;
   profiles: UserProfile[];
   trades: Trade[];
   conversations: Conversation[];
@@ -60,9 +49,9 @@ interface PersistedState {
   };
 }
 
-function createInitialState(): PersistedState {
+function createEmptyWorkspace(): WorkspaceState {
   return {
-    activeUser: createBlankUserProfile(),
+    activeUser: null,
     profiles: [],
     trades: [],
     conversations: [],
@@ -83,32 +72,6 @@ function createInitialState(): PersistedState {
   };
 }
 
-function loadPersistedState(): PersistedState {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createInitialState();
-    const parsed = JSON.parse(raw) as Partial<PersistedState>;
-    const initial = createInitialState();
-    return {
-      ...initial,
-      ...parsed,
-      activeUser: parsed.activeUser?.id ? parsed.activeUser : initial.activeUser,
-      profiles: Array.isArray(parsed.profiles) ? parsed.profiles : [],
-      trades: Array.isArray(parsed.trades) ? parsed.trades : [],
-      conversations: Array.isArray(parsed.conversations) ? parsed.conversations : [],
-      messages: Array.isArray(parsed.messages) ? parsed.messages : [],
-      sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
-      reviews: Array.isArray(parsed.reviews) ? parsed.reviews : [],
-      roadmaps: Array.isArray(parsed.roadmaps) ? parsed.roadmaps : [],
-      challenges: Array.isArray(parsed.challenges) ? parsed.challenges : [],
-      challengeEntries: Array.isArray(parsed.challengeEntries) ? parsed.challengeEntries : [],
-      reports: Array.isArray(parsed.reports) ? parsed.reports : [],
-    };
-  } catch {
-    return createInitialState();
-  }
-}
-
 export interface ToastNotice {
   id: string;
   type: 'success' | 'error' | 'info';
@@ -116,10 +79,12 @@ export interface ToastNotice {
 }
 
 export function useSkillSwapState() {
-  const [state, setState] = useState<PersistedState>(() => loadPersistedState());
+  const [state, setState] = useState<WorkspaceState>(() => createEmptyWorkspace());
+  const [authToken, setAuthToken] = useState<string | null>(null);
+  const [storageMode, setStorageMode] = useState<'supabase' | 'local-server'>('local-server');
+  const [supabaseConfigured, setSupabaseConfigured] = useState(false);
+  const [authSchemaReady, setAuthSchemaReady] = useState(false);
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
-  const [supabaseConnected, setSupabaseConnected] = useState<boolean>(isSupabaseClientConfigured);
-  const [authUserEmail, setAuthUserEmail] = useState<string | null>(null);
 
   const pushToast = useCallback(
     (message: string, type: ToastNotice['type'] = 'success') => {
@@ -137,87 +102,147 @@ export function useSkillSwapState() {
   }, []);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // Ignore storage quota errors in private windows
-    }
-  }, [state]);
-
-  useEffect(() => {
     let mounted = true;
-    async function syncSupabase() {
-      if (!isSupabaseClientConfigured) return;
-      const sb = getSupabaseClient();
-      if (!sb) return;
-      try {
-        const healthRes = await fetch('/api/health');
-        const health = (await healthRes.json()) as { schemaReady?: boolean };
-        setSupabaseSchemaReady(Boolean(health.schemaReady));
-        if (!health.schemaReady) {
-          if (mounted) setSupabaseConnected(false);
-          return;
-        }
-        if (mounted) setSupabaseConnected(true);
-        const { data: sessionData } = await sb.auth.getSession();
-        const sessionUser = sessionData.session?.user;
-        if (mounted && sessionUser?.email) {
-          setAuthUserEmail(sessionUser.email);
-        }
-        const remoteProfiles = await fetchSupabaseProfiles();
-        if (mounted && remoteProfiles) {
-          const ownProfile = sessionUser
-            ? remoteProfiles.find(
-                (p) => p.authUserId === sessionUser.id || p.email === sessionUser.email
-              )
-            : undefined;
-          setState((prev) => ({
-            ...prev,
-            profiles: remoteProfiles,
-            activeUser: ownProfile ?? prev.activeUser,
-          }));
-        }
-      } catch {
-        // Keep clean local fallback
-      }
+    // Clear any stale legacy unauthenticated browser caches from previous versions
+    try {
+      localStorage.removeItem('skillswap_state_v1');
+      localStorage.removeItem('skillswap_state_v2');
+    } catch {
+      // Ignore storage access errors
     }
-    syncSupabase();
+
+    fetch('/api/health')
+      .then((r) => r.json())
+      .then((h: { supabaseConfigured?: boolean; authSchemaReady?: boolean }) => {
+        if (!mounted) return;
+        setSupabaseConfigured(Boolean(h.supabaseConfigured));
+        setAuthSchemaReady(Boolean(h.authSchemaReady));
+      })
+      .catch(() => {
+        // Keep clean defaults
+      });
+
     return () => {
       mounted = false;
     };
   }, []);
 
-  const activeUser = state.activeUser;
+  const hydrateFromAuthResponse = useCallback(
+    (res: AuthResponsePayload) => {
+      setAuthBearerToken(res.token);
+      setAuthToken(res.token);
+      setStorageMode(res.storageMode ?? 'local-server');
+      if (res.storageMode === 'supabase') {
+        setAuthSchemaReady(true);
+      }
+
+      const ws = res.workspace ?? {};
+      const user = ws.activeUser ?? res.profile;
+      const uid = user.id;
+
+      setState((prev) => ({
+        ...prev,
+        activeUser: user,
+        profiles: Array.isArray(ws.profiles) && ws.profiles.length > 0 ? ws.profiles : [user],
+        trades: Array.isArray(ws.trades) ? ws.trades : [],
+        conversations: Array.isArray(ws.conversations) ? ws.conversations : [],
+        messages: Array.isArray(ws.messages) ? ws.messages : [],
+        sessions: Array.isArray(ws.sessions) ? ws.sessions : [],
+        reviews: Array.isArray(ws.reviews) ? ws.reviews : [],
+        roadmaps: Array.isArray(ws.roadmaps) ? ws.roadmaps : [],
+        challenges: Array.isArray(ws.challenges) ? ws.challenges : [],
+        challengeEntries: Array.isArray(ws.challengeEntries) ? ws.challengeEntries : [],
+        bookmarksByUser: Array.isArray(ws.bookmarks) ? { [uid]: ws.bookmarks } : {},
+        blockedByUser: Array.isArray(ws.blockedIds) ? { [uid]: ws.blockedIds } : {},
+        reports: Array.isArray(ws.reports) ? ws.reports : [],
+      }));
+    },
+    []
+  );
+
+  const loginWithUsername = useCallback(
+    async (username: string, password: string): Promise<{ error?: string }> => {
+      const res = await apiLoginWithUsername({ username, password });
+      if (res.error) return { error: res.error };
+      hydrateFromAuthResponse(res);
+      pushToast(`Welcome back, @${res.profile.username}`);
+      if (res.needsSqlUpgrade) {
+        pushToast(
+          'Run the updated SQL script in Supabase SQL Editor to enable cross-device sync.',
+          'info'
+        );
+      }
+      return {};
+    },
+    [hydrateFromAuthResponse, pushToast]
+  );
+
+  const signupWithUsername = useCallback(
+    async (input: {
+      username: string;
+      password: string;
+      confirmPassword: string;
+      displayName?: string;
+    }): Promise<{ error?: string }> => {
+      const res = await apiSignupWithUsername(input);
+      if (res.error) return { error: res.error };
+      hydrateFromAuthResponse(res);
+      pushToast(`Account @${res.profile.username} created!`);
+      if (res.needsSqlUpgrade) {
+        pushToast(
+          'Run the updated SQL script in Supabase SQL Editor to persist across devices.',
+          'info'
+        );
+      }
+      return {};
+    },
+    [hydrateFromAuthResponse, pushToast]
+  );
+
+  const logout = useCallback(async () => {
+    await apiLogoutSession();
+    setAuthToken(null);
+    setState(createEmptyWorkspace());
+    pushToast('Signed out.', 'info');
+  }, [pushToast]);
+
+  const activeUser = state.activeUser ?? createBlankUserProfile({ username: '', displayName: '' });
+  const isAuthenticated = Boolean(authToken && state.activeUser && state.activeUser.username);
 
   const activeBookmarks = useMemo(
-    () => state.bookmarksByUser[activeUser.id] ?? [],
-    [state.bookmarksByUser, activeUser.id]
+    () => (state.activeUser ? state.bookmarksByUser[state.activeUser.id] ?? [] : []),
+    [state.bookmarksByUser, state.activeUser]
   );
 
   const activeBlockedIds = useMemo(
-    () => state.blockedByUser[activeUser.id] ?? [],
-    [state.blockedByUser, activeUser.id]
+    () => (state.activeUser ? state.blockedByUser[state.activeUser.id] ?? [] : []),
+    [state.blockedByUser, state.activeUser]
   );
 
   const updateProfile = useCallback(
     async (updated: UserProfile) => {
       const complete = computeProfileCompletion(updated);
-      const nextProfile: UserProfile = { ...updated, profileComplete: complete, isDemo: false };
+      const nextProfile: UserProfile = {
+        ...updated,
+        username: activeUser.username,
+        profileComplete: complete,
+        isDemo: false,
+      };
       setState((prev) => ({
         ...prev,
         activeUser: nextProfile,
         profiles: prev.profiles.some((p) => p.id === nextProfile.id)
           ? prev.profiles.map((p) => (p.id === nextProfile.id ? nextProfile : p))
-          : prev.profiles,
+          : [nextProfile, ...prev.profiles],
       }));
-      const res = await upsertSupabaseProfile(nextProfile);
+      const res = await syncWorkspaceAction('saveProfile', nextProfile);
       if (res.error) {
-        pushToast(`Saved locally (Supabase sync note: ${res.error})`, 'info');
+        pushToast(`Saved in view (Sync notice: ${res.error})`, 'info');
       } else {
         pushToast('Profile saved and completion updated.');
       }
     },
-    [pushToast]
+    [activeUser.username, pushToast]
   );
 
   const createExchangeRequest = useCallback(
@@ -231,7 +256,7 @@ export function useSkillSwapState() {
       format: SessionFormat;
     }) => {
       const now = new Date().toISOString();
-      const tradeId = crypto.randomUUID ? crypto.randomUUID() : `trade-${Date.now()}`;
+      const tradeId = crypto.randomUUID();
       const newTrade: Trade = {
         id: tradeId,
         requesterId: activeUser.id,
@@ -251,7 +276,7 @@ export function useSkillSwapState() {
         updatedAt: now,
       };
 
-      const convId = crypto.randomUUID ? crypto.randomUUID() : `conv-${Date.now()}`;
+      const convId = crypto.randomUUID();
       const newConv: Conversation = {
         id: convId,
         tradeId,
@@ -261,7 +286,7 @@ export function useSkillSwapState() {
       };
 
       const introMsg: ChatMessage = {
-        id: crypto.randomUUID ? crypto.randomUUID() : `msg-${Date.now()}`,
+        id: crypto.randomUUID(),
         conversationId: convId,
         senderId: activeUser.id,
         text: `Exchange request sent: I teach ${input.requesterTeachSkill} in exchange for learning ${input.requesterLearnSkill}. Goal: ${input.goal}`,
@@ -277,9 +302,9 @@ export function useSkillSwapState() {
         messages: [...prev.messages, introMsg],
       }));
 
-      await saveSupabaseTrade(newTrade);
-      await saveSupabaseConversation(newConv);
-      await insertSupabaseMessage(introMsg);
+      await syncWorkspaceAction('saveTrade', newTrade);
+      await syncWorkspaceAction('saveConversation', newConv);
+      await syncWorkspaceAction('insertMessage', introMsg);
       pushToast('Skill exchange request sent.');
       return newTrade;
     },
@@ -320,7 +345,7 @@ export function useSkillSwapState() {
         let nextConvs = prev.conversations;
         let nextMsgs = prev.messages;
         const conv = prev.conversations.find((c) => c.tradeId === tradeId);
-        if (conv && updatedTrade) {
+        if (conv && updatedTrade && prev.activeUser) {
           const labelMap: Record<Trade['status'], string> = {
             pending: 'Exchange marked pending.',
             countered: `Counter-offer sent (${updatedTrade.sessionCount}x ${updatedTrade.sessionMinutes}m).`,
@@ -331,7 +356,7 @@ export function useSkillSwapState() {
           };
           const text = labelMap[status];
           statusMsg = {
-            id: crypto.randomUUID ? crypto.randomUUID() : `msg-${Date.now()}`,
+            id: crypto.randomUUID(),
             conversationId: conv.id,
             senderId: prev.activeUser.id,
             text,
@@ -353,7 +378,10 @@ export function useSkillSwapState() {
               ? { ...p, completedSwaps: p.completedSwaps + 1 }
               : p
           );
-          if (nextActiveUser.id === t.requesterId || nextActiveUser.id === t.recipientId) {
+          if (
+            nextActiveUser &&
+            (nextActiveUser.id === t.requesterId || nextActiveUser.id === t.recipientId)
+          ) {
             nextActiveUser = {
               ...nextActiveUser,
               completedSwaps: nextActiveUser.completedSwaps + 1,
@@ -371,9 +399,9 @@ export function useSkillSwapState() {
         };
       });
 
-      if (updatedTrade) await saveSupabaseTrade(updatedTrade);
-      if (updatedConv) await saveSupabaseConversation(updatedConv);
-      if (statusMsg) await insertSupabaseMessage(statusMsg);
+      if (updatedTrade) await syncWorkspaceAction('saveTrade', updatedTrade);
+      if (updatedConv) await syncWorkspaceAction('saveConversation', updatedConv);
+      if (statusMsg) await syncWorkspaceAction('insertMessage', statusMsg);
 
       const toastLabels: Record<Trade['status'], string> = {
         pending: 'Trade updated.',
@@ -400,7 +428,7 @@ export function useSkillSwapState() {
           return updated;
         }),
       }));
-      if (updated) await saveSupabaseTrade(updated);
+      if (updated) await syncWorkspaceAction('saveTrade', updated);
       pushToast('Session progress logged.');
     },
     [pushToast]
@@ -412,7 +440,7 @@ export function useSkillSwapState() {
       if (!trimmed) return;
       const now = new Date().toISOString();
       const msg: ChatMessage = {
-        id: crypto.randomUUID ? crypto.randomUUID() : `msg-${Date.now()}`,
+        id: crypto.randomUUID(),
         conversationId,
         senderId: activeUser.id,
         text: trimmed,
@@ -430,8 +458,8 @@ export function useSkillSwapState() {
           return updatedConv;
         }),
       }));
-      await insertSupabaseMessage(msg);
-      if (updatedConv) await saveSupabaseConversation(updatedConv);
+      await syncWorkspaceAction('insertMessage', msg);
+      if (updatedConv) await syncWorkspaceAction('saveConversation', updatedConv);
     },
     [activeUser.id]
   );
@@ -449,7 +477,7 @@ export function useSkillSwapState() {
       if (!trade) return;
       const now = new Date().toISOString();
       const session: Session = {
-        id: crypto.randomUUID ? crypto.randomUUID() : `session-${Date.now()}`,
+        id: crypto.randomUUID(),
         tradeId: trade.id,
         participantIds: [trade.requesterId, trade.recipientId],
         proposedBy: activeUser.id,
@@ -474,7 +502,7 @@ export function useSkillSwapState() {
           minute: '2-digit',
         });
         proposalMsg = {
-          id: crypto.randomUUID ? crypto.randomUUID() : `msg-${Date.now() + 1}`,
+          id: crypto.randomUUID(),
           conversationId: conv.id,
           senderId: activeUser.id,
           text: `Proposed session: ${readableDate} (${input.durationMinutes} min · ${input.meetingMode})${input.notes ? ` — ${input.notes}` : ''}`,
@@ -499,9 +527,9 @@ export function useSkillSwapState() {
           : prev.conversations,
       }));
 
-      await saveSupabaseSession(session);
-      if (proposalMsg) await insertSupabaseMessage(proposalMsg);
-      if (updatedConv) await saveSupabaseConversation(updatedConv);
+      await syncWorkspaceAction('saveSession', session);
+      if (proposalMsg) await syncWorkspaceAction('insertMessage', proposalMsg);
+      if (updatedConv) await syncWorkspaceAction('saveConversation', updatedConv);
       pushToast('Session time proposed.');
     },
     [state.trades, state.conversations, activeUser.id, pushToast]
@@ -517,7 +545,7 @@ export function useSkillSwapState() {
             ...s,
             status,
             startAt: newStartAt ?? s.startAt,
-            proposedBy: newStartAt ? prev.activeUser.id : s.proposedBy,
+            proposedBy: newStartAt && prev.activeUser ? prev.activeUser.id : s.proposedBy,
           };
           return updated;
         });
@@ -538,7 +566,7 @@ export function useSkillSwapState() {
 
         return { ...prev, sessions: nextSessions, trades: nextTrades };
       });
-      if (updated) await saveSupabaseSession(updated);
+      if (updated) await syncWorkspaceAction('saveSession', updated);
       pushToast(`Session ${status}.`);
     },
     [pushToast]
@@ -572,7 +600,7 @@ export function useSkillSwapState() {
       }
 
       const review: Review = {
-        id: crypto.randomUUID ? crypto.randomUUID() : `rev-${Date.now()}`,
+        id: crypto.randomUUID(),
         tradeId: input.tradeId,
         reviewerId: activeUser.id,
         revieweeId: input.revieweeId,
@@ -604,7 +632,7 @@ export function useSkillSwapState() {
         };
       });
 
-      await insertSupabaseReview(review);
+      await syncWorkspaceAction('insertReview', review);
       pushToast('Review submitted and partner rating updated.');
     },
     [state.trades, state.reviews, activeUser.id, pushToast]
@@ -656,7 +684,7 @@ export function useSkillSwapState() {
         ...prev,
         roadmaps: [result, ...prev.roadmaps],
       }));
-      await saveSupabaseRoadmap(result);
+      await syncWorkspaceAction('saveRoadmap', result);
       pushToast(
         result.source === 'ai'
           ? 'AI learning roadmap generated.'
@@ -674,7 +702,7 @@ export function useSkillSwapState() {
       ...prev,
       roadmaps: prev.roadmaps.map((r) => (r.id === updated.id ? updated : r)),
     }));
-    await saveSupabaseRoadmap(updated);
+    await syncWorkspaceAction('saveRoadmap', updated);
   }, []);
 
   const toggleBookmark = useCallback(
@@ -693,7 +721,10 @@ export function useSkillSwapState() {
           },
         };
       });
-      await toggleSupabaseBookmark(activeUser.id, targetUserId, !currentlySaved);
+      await syncWorkspaceAction('toggleBookmark', {
+        targetUserId,
+        isBookmarked: !currentlySaved,
+      });
       pushToast(currentlySaved ? 'Removed from bookmarks.' : 'Saved to bookmarks.', 'info');
     },
     [activeBookmarks, activeUser.id, pushToast]
@@ -709,7 +740,7 @@ export function useSkillSwapState() {
       const now = new Date();
       const end = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
       const challenge: CommunityChallenge = {
-        id: crypto.randomUUID ? crypto.randomUUID() : `ch-${Date.now()}`,
+        id: crypto.randomUUID(),
         title: input.title.trim(),
         description: input.description.trim(),
         skillTags: input.skillTags.length > 0 ? input.skillTags : ['General'],
@@ -722,7 +753,7 @@ export function useSkillSwapState() {
         ...prev,
         challenges: [challenge, ...prev.challenges],
       }));
-      await insertSupabaseChallenge(challenge);
+      await syncWorkspaceAction('insertChallenge', challenge);
       pushToast('Community challenge created.');
     },
     [pushToast]
@@ -731,7 +762,7 @@ export function useSkillSwapState() {
   const submitChallengeEntry = useCallback(
     async (challengeId: string, submissionText: string, proofNotes: string) => {
       const entry: ChallengeEntry = {
-        id: crypto.randomUUID ? crypto.randomUUID() : `ce-${Date.now()}`,
+        id: crypto.randomUUID(),
         challengeId,
         userId: activeUser.id,
         submissionText: submissionText.trim(),
@@ -748,14 +779,14 @@ export function useSkillSwapState() {
           ),
         ],
       }));
-      await insertSupabaseChallengeEntry(entry);
+      await syncWorkspaceAction('upsertChallengeEntry', entry);
       pushToast('Challenge entry recorded and badge unlocked!');
     },
     [activeUser.id, pushToast]
   );
 
   const toggleBlockUser = useCallback(
-    (targetUserId: string) => {
+    async (targetUserId: string) => {
       const isBlocked = activeBlockedIds.includes(targetUserId);
       setState((prev) => {
         const current = prev.blockedByUser[activeUser.id] ?? [];
@@ -767,6 +798,7 @@ export function useSkillSwapState() {
           blockedByUser: { ...prev.blockedByUser, [activeUser.id]: next },
         };
       });
+      await syncWorkspaceAction('toggleBlock', { targetUserId });
       pushToast(isBlocked ? 'User unblocked.' : 'User blocked from your Discover feed.', 'info');
     },
     [activeBlockedIds, activeUser.id, pushToast]
@@ -775,7 +807,7 @@ export function useSkillSwapState() {
   const submitSafetyReport = useCallback(
     async (reportedUserId: string, reason: string, details: string) => {
       const report: SafetyReport = {
-        id: crypto.randomUUID ? crypto.randomUUID() : `rep-${Date.now()}`,
+        id: crypto.randomUUID(),
         reporterId: activeUser.id,
         reportedUserId,
         reason,
@@ -787,87 +819,25 @@ export function useSkillSwapState() {
         ...prev,
         reports: [report, ...prev.reports],
       }));
-      await insertSupabaseReport(report);
+      await syncWorkspaceAction('insertReport', report);
       pushToast('Safety report submitted for review.');
     },
     [activeUser.id, pushToast]
   );
 
   const updateNotificationPrefs = useCallback(
-    (prefs: PersistedState['notificationPrefs']) => {
+    (prefs: WorkspaceState['notificationPrefs']) => {
       setState((prev) => ({ ...prev, notificationPrefs: prefs }));
       pushToast('Notification preferences updated.');
     },
     [pushToast]
   );
 
-  const resetWorkspace = useCallback(() => {
-    const fresh = createInitialState();
-    setState(fresh);
-    localStorage.removeItem(STORAGE_KEY);
-    localStorage.removeItem('skillswap_state_v1');
-    pushToast('Workspace cleared and reset to 0.', 'info');
-  }, [pushToast]);
-
-  const signInWithSupabase = useCallback(
-    async (email: string, password: string, displayName?: string, isSignUp?: boolean) => {
-      const sb = getSupabaseClient();
-      if (!sb) {
-        pushToast('Configure Supabase URL & Anon Key first to use live Auth.', 'info');
-        return { error: 'Supabase not configured' };
-      }
-      if (isSignUp) {
-        const { data, error } = await sb.auth.signUp({ email, password });
-        if (error) return { error: error.message };
-        if (data.user) {
-          setAuthUserEmail(data.user.email ?? email);
-          const newProfile = createBlankUserProfile({
-            id: crypto.randomUUID ? crypto.randomUUID() : `user-${Date.now()}`,
-            authUserId: data.user.id,
-            displayName: displayName?.trim() || 'John Doe',
-            email,
-            emailVerified: Boolean(data.user.email_confirmed_at),
-            profileComplete: 25,
-          });
-          await upsertSupabaseProfile(newProfile);
-          setState((prev) => ({
-            ...prev,
-            profiles: [newProfile, ...prev.profiles.filter((p) => p.id !== newProfile.id)],
-            activeUser: newProfile,
-          }));
-          pushToast('Account created! Add your skills to get started.');
-        }
-        return {};
-      } else {
-        const { data, error } = await sb.auth.signInWithPassword({ email, password });
-        if (error) return { error: error.message };
-        if (data.user) {
-          setAuthUserEmail(data.user.email ?? email);
-          const matched = state.profiles.find(
-            (p) => p.authUserId === data.user?.id || p.email === data.user?.email
-          );
-          if (matched) {
-            setState((prev) => ({ ...prev, activeUser: matched }));
-          }
-          pushToast(`Signed in as ${data.user.email}`);
-        }
-        return {};
-      }
-    },
-    [state.profiles, pushToast]
-  );
-
-  const signOutSupabase = useCallback(async () => {
-    const sb = getSupabaseClient();
-    if (sb) {
-      await sb.auth.signOut();
-    }
-    setAuthUserEmail(null);
-    setState((prev) => ({ ...prev, activeUser: createBlankUserProfile() }));
-    pushToast('Signed out.', 'info');
-  }, [pushToast]);
-
   return {
+    isAuthenticated,
+    storageMode,
+    supabaseConfigured,
+    authSchemaReady,
     profiles: state.profiles,
     activeUser,
     trades: state.trades,
@@ -883,10 +853,11 @@ export function useSkillSwapState() {
     reports: state.reports,
     notificationPrefs: state.notificationPrefs,
     toasts,
-    supabaseConnected,
-    authUserEmail,
     dismissToast,
     pushToast,
+    loginWithUsername,
+    signupWithUsername,
+    logout,
     updateProfile,
     createExchangeRequest,
     updateTradeStatus,
@@ -903,8 +874,5 @@ export function useSkillSwapState() {
     toggleBlockUser,
     submitSafetyReport,
     updateNotificationPrefs,
-    resetWorkspace,
-    signInWithSupabase,
-    signOutSupabase,
   };
 }

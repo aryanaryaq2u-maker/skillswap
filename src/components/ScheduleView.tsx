@@ -218,14 +218,14 @@ export function ScheduleView({
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex items-center gap-3.5">
                     <Avatar
-                      name={partner?.displayName ?? 'John Doe'}
+                      name={partner?.displayName ?? partner?.username ?? 'Partner'}
                       src={partner?.photoURL}
                       size="md"
                     />
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
                         <h3 className="font-display text-base font-semibold text-white">
-                          Session with {partner?.displayName ?? 'John Doe'}
+                          Session with {partner?.displayName ?? partner?.username ?? 'Partner'}
                         </h3>
                         <span className="text-xs text-slate-400">·</span>
                         <span className="text-xs font-medium capitalize text-violet-300">
