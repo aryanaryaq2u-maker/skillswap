@@ -30,7 +30,6 @@ export interface AuthResponsePayload {
     reports?: SafetyReport[];
   };
   storageMode?: 'supabase' | 'local-server';
-  needsSqlUpgrade?: boolean;
   error?: string;
 }
 
@@ -50,44 +49,68 @@ export async function apiSignupWithUsername(input: {
   confirmPassword: string;
   displayName?: string;
 }): Promise<AuthResponsePayload> {
-  const resp = await fetch('/api/auth/signup', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
-  });
-  const json = (await resp.json().catch(() => ({}))) as Partial<AuthResponsePayload> & {
-    error?: string;
-  };
-  if (!resp.ok || !json.token || !json.profile) {
+  try {
+    const resp = await fetch('/api/auth/signup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    const json = (await resp.json().catch(() => ({}))) as Partial<AuthResponsePayload> & {
+      error?: string;
+    };
+    if (!resp.ok || !json.token || !json.profile) {
+      return {
+        token: '',
+        profile: {} as UserProfile,
+        error:
+          json.error ||
+          (resp.status === 404
+            ? 'Authentication service unavailable (404). Please refresh or restart the server.'
+            : `Could not create account (${resp.status}).`),
+      };
+    }
+    return json as AuthResponsePayload;
+  } catch {
     return {
       token: '',
       profile: {} as UserProfile,
-      error: json.error || 'Could not create account.',
+      error: 'Unable to reach the server. Please check your connection and try again.',
     };
   }
-  return json as AuthResponsePayload;
 }
 
 export async function apiLoginWithUsername(input: {
   username: string;
   password: string;
 }): Promise<AuthResponsePayload> {
-  const resp = await fetch('/api/auth/login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
-  });
-  const json = (await resp.json().catch(() => ({}))) as Partial<AuthResponsePayload> & {
-    error?: string;
-  };
-  if (!resp.ok || !json.token || !json.profile) {
+  try {
+    const resp = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    const json = (await resp.json().catch(() => ({}))) as Partial<AuthResponsePayload> & {
+      error?: string;
+    };
+    if (!resp.ok || !json.token || !json.profile) {
+      return {
+        token: '',
+        profile: {} as UserProfile,
+        error:
+          json.error ||
+          (resp.status === 404
+            ? 'Authentication service unavailable (404). Please refresh or restart the server.'
+            : 'Invalid username or password.'),
+      };
+    }
+    return json as AuthResponsePayload;
+  } catch {
     return {
       token: '',
       profile: {} as UserProfile,
-      error: json.error || 'Invalid username or password.',
+      error: 'Unable to reach the server. Please check your connection and try again.',
     };
   }
-  return json as AuthResponsePayload;
 }
 
 export async function apiLogoutSession(): Promise<void> {

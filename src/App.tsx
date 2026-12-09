@@ -12,7 +12,6 @@ import { RoadmapView } from './components/RoadmapView';
 import { ScheduleView } from './components/ScheduleView';
 import { SettingsView } from './components/SettingsView';
 import { Sidebar } from './components/Sidebar';
-import { SupabaseModal } from './components/SupabaseModal';
 import { TradesView } from './components/TradesView';
 import { SKILL_CATEGORIES } from './data/seedData';
 import { useSkillSwapState } from './hooks/useSkillSwapState';
@@ -26,7 +25,6 @@ export default function App() {
   const [inspectedProfile, setInspectedProfile] = useState<UserProfile | null>(null);
   const [exchangePartner, setExchangePartner] = useState<UserProfile | null>(null);
   const [exchangeOpen, setExchangeOpen] = useState(false);
-  const [sqlModalOpen, setSqlModalOpen] = useState(false);
   const [focusedTradeId, setFocusedTradeId] = useState<string | null>(null);
 
   const categoryCounts = useMemo(() => {
@@ -117,11 +115,7 @@ export default function App() {
         <AuthGate
           onLogin={store.loginWithUsername}
           onSignup={store.signupWithUsername}
-          onOpenSqlModal={() => setSqlModalOpen(true)}
-          supabaseConfigured={store.supabaseConfigured}
-          authSchemaReady={store.authSchemaReady}
         />
-        {sqlModalOpen && <SupabaseModal onClose={() => setSqlModalOpen(false)} />}
         {toastStack}
       </>
     );
@@ -129,7 +123,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-[#090D1E] via-[#0C1127] to-[#111633] text-slate-100 flex flex-col md:flex-row">
-      {/* Desktop Left Sidebar */}
+      {/* Desktop & Tablet Left Sidebar */}
       <Sidebar
         activeView={activeView}
         onSelectView={setActiveView}
@@ -139,7 +133,6 @@ export default function App() {
         pendingTradesCount={pendingTradesCount}
         unreadMessagesCount={unreadMessagesCount}
         activeUser={store.activeUser}
-        onOpenSqlModal={() => setSqlModalOpen(true)}
         onLogout={store.logout}
       />
 
@@ -148,7 +141,6 @@ export default function App() {
         activeView={activeView}
         onSelectView={setActiveView}
         onOpenQuickTrade={() => openQuickTrade()}
-        onOpenSqlModal={() => setSqlModalOpen(true)}
         pendingTradesCount={pendingTradesCount}
         unreadMessagesCount={unreadMessagesCount}
         activeUser={store.activeUser}
@@ -266,12 +258,8 @@ export default function App() {
               blockedIds={store.activeBlockedIds}
               reports={store.reports}
               notificationPrefs={store.notificationPrefs}
-              storageMode={store.storageMode}
-              supabaseConfigured={store.supabaseConfigured}
-              authSchemaReady={store.authSchemaReady}
               onUpdatePrefs={store.updateNotificationPrefs}
               onUnblockUser={store.toggleBlockUser}
-              onOpenSqlModal={() => setSqlModalOpen(true)}
               onLogout={store.logout}
             />
           )}
@@ -318,9 +306,6 @@ export default function App() {
           }}
         />
       )}
-
-      {/* Supabase SQL Modal */}
-      {sqlModalOpen && <SupabaseModal onClose={() => setSqlModalOpen(false)} />}
 
       {toastStack}
     </div>

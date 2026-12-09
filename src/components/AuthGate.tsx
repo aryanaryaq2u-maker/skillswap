@@ -1,7 +1,6 @@
 import {
   ArrowLeftRight,
   CheckCircle2,
-  Database,
   Eye,
   EyeOff,
   KeyRound,
@@ -27,18 +26,9 @@ interface AuthGateProps {
     confirmPassword: string;
     displayName?: string;
   }) => Promise<{ error?: string }>;
-  onOpenSqlModal: () => void;
-  supabaseConfigured: boolean;
-  authSchemaReady: boolean;
 }
 
-export function AuthGate({
-  onLogin,
-  onSignup,
-  onOpenSqlModal,
-  supabaseConfigured,
-  authSchemaReady,
-}: AuthGateProps) {
+export function AuthGate({ onLogin, onSignup }: AuthGateProps) {
   const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -105,13 +95,13 @@ export function AuthGate({
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-[#090D1E] via-[#0C1127] to-[#111633] text-slate-100 flex flex-col justify-between px-4 py-8 sm:px-6 lg:px-12">
-      <div className="mx-auto w-full max-w-5xl flex-1 flex items-center">
-        <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
-          {/* Left Brand & Value Proposition */}
-          <div className="lg:col-span-6 space-y-6">
+    <div className="min-h-dvh w-full overflow-x-hidden bg-gradient-to-br from-[#090D1E] via-[#0C1127] to-[#111633] text-slate-100 flex flex-col justify-between px-4 py-6 sm:px-8 sm:py-8 lg:px-12 lg:py-10">
+      <div className="mx-auto w-full max-w-xl lg:max-w-5xl flex-1 flex items-center justify-center">
+        <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-7 sm:gap-9 lg:gap-10 items-center">
+          {/* Brand & Value Proposition — centered on mobile & portrait tablet, split on landscape tablet & desktop */}
+          <div className="lg:col-span-6 flex flex-col items-center text-center lg:items-start lg:text-left space-y-4 sm:space-y-5">
             <div className="inline-flex items-center gap-3">
-              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-600 to-indigo-600 shadow-lg shadow-violet-950/60">
+              <div className="flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-600 to-indigo-600 shadow-lg shadow-violet-950/60">
                 <ArrowLeftRight className="h-5 w-5 text-white" />
               </div>
               <span className="font-display text-2xl font-bold tracking-tight text-white">
@@ -119,8 +109,8 @@ export function AuthGate({
               </span>
             </div>
 
-            <div className="space-y-3">
-              <h1 className="font-display text-3xl sm:text-4xl lg:text-[42px] font-bold tracking-tight text-white leading-[1.12] [text-wrap:balance]">
+            <div className="space-y-2.5 sm:space-y-3">
+              <h1 className="font-display text-2xl sm:text-4xl lg:text-[40px] font-bold tracking-tight text-white leading-[1.12] [text-wrap:balance]">
                 Trade skills directly.
                 <br />
                 <span className="bg-gradient-to-r from-violet-300 via-indigo-200 to-white bg-clip-text text-transparent">
@@ -133,7 +123,7 @@ export function AuthGate({
               </p>
             </div>
 
-            <div className="hidden sm:grid grid-cols-1 gap-3 pt-2 border-t border-white/[0.08] max-w-md text-xs text-slate-300">
+            <div className="hidden sm:grid sm:grid-cols-2 lg:grid-cols-1 gap-3 pt-3 border-t border-white/[0.08] w-full max-w-lg lg:max-w-md text-xs text-slate-300 text-left">
               <div className="flex items-start gap-2.5">
                 <KeyRound className="h-4 w-4 text-violet-300 shrink-0 mt-0.5" />
                 <span>
@@ -149,9 +139,9 @@ export function AuthGate({
             </div>
           </div>
 
-          {/* Right Direct Auth Card */}
-          <div className="lg:col-span-6 flex justify-center lg:justify-end">
-            <div className="w-full max-w-md rounded-3xl border border-white/10 bg-[#111734]/95 p-6 sm:p-8 shadow-2xl space-y-6">
+          {/* Direct Auth Card */}
+          <div className="lg:col-span-6 flex justify-center lg:justify-end w-full">
+            <div className="w-full max-w-md sm:max-w-lg lg:max-w-md rounded-3xl border border-white/10 bg-[#111734]/95 p-5 sm:p-7 shadow-2xl space-y-5">
               {/* Segmented Switcher */}
               <div
                 role="tablist"
@@ -187,7 +177,7 @@ export function AuthGate({
               </div>
 
               <div>
-                <h2 className="font-display text-xl font-bold text-white">
+                <h2 className="font-display text-lg sm:text-xl font-bold text-white">
                   {mode === 'login' ? 'Welcome back' : 'Create your account'}
                 </h2>
                 <p className="text-xs text-slate-400 mt-1">
@@ -197,23 +187,7 @@ export function AuthGate({
                 </p>
               </div>
 
-              {supabaseConfigured && !authSchemaReady && (
-                <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200 space-y-1.5">
-                  <p className="font-medium">
-                    Supabase SQL update available for cross-device sync.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={onOpenSqlModal}
-                    className="inline-flex items-center gap-1.5 font-semibold text-amber-100 underline underline-offset-4 hover:text-white"
-                  >
-                    <Database className="h-3.5 w-3.5" />
-                    <span>Open SQL Editor Script</span>
-                  </button>
-                </div>
-              )}
-
-              <form onSubmit={handleSubmit} className="space-y-4">
+              <form onSubmit={handleSubmit} className="space-y-3.5 sm:space-y-4">
                 {/* Username */}
                 <div className="space-y-1.5">
                   <label htmlFor="auth-username" className="block text-xs font-medium text-slate-300">
@@ -393,7 +367,7 @@ export function AuthGate({
                 </button>
               </form>
 
-              <div className="pt-3 border-t border-white/[0.07] flex items-center justify-between text-xs text-slate-400">
+              <div className="pt-3 border-t border-white/[0.07] flex items-center justify-between gap-2 text-xs text-slate-400">
                 <span>
                   {mode === 'login' ? "Don't have an account?" : 'Already registered?'}
                 </span>
@@ -410,17 +384,10 @@ export function AuthGate({
         </div>
       </div>
 
-      {/* Clean Footer Action */}
-      <footer className="mx-auto w-full max-w-5xl pt-6 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
+      {/* Minimal Footer */}
+      <footer className="mx-auto w-full max-w-xl lg:max-w-5xl pt-6 flex flex-wrap items-center justify-center lg:justify-between gap-2 text-xs text-slate-500 text-center">
         <span>SkillSwap · Peer-to-peer skill exchange</span>
-        <button
-          type="button"
-          onClick={onOpenSqlModal}
-          className="inline-flex items-center gap-1.5 text-slate-400 hover:text-violet-300 transition-colors"
-        >
-          <Database className="h-3.5 w-3.5" />
-          <span>Supabase SQL Setup</span>
-        </button>
+        <span>Username & password access</span>
       </footer>
     </div>
   );

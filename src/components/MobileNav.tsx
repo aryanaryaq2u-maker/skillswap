@@ -3,7 +3,6 @@ import {
   Bookmark,
   Calendar,
   Compass,
-  Database,
   LogOut,
   Map,
   MessageSquare,
@@ -21,7 +20,6 @@ interface MobileNavProps {
   activeView: AppView;
   onSelectView: (view: AppView) => void;
   onOpenQuickTrade: () => void;
-  onOpenSqlModal: () => void;
   pendingTradesCount: number;
   unreadMessagesCount: number;
   activeUser: UserProfile;
@@ -44,7 +42,6 @@ export function MobileNav({
   activeView,
   onSelectView,
   onOpenQuickTrade,
-  onOpenSqlModal,
   pendingTradesCount,
   unreadMessagesCount,
   activeUser,
@@ -237,25 +234,14 @@ export function MobileNav({
               })}
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-white/[0.08]">
-              <button
-                type="button"
-                onClick={() => {
-                  setMoreOpen(false);
-                  onOpenSqlModal();
-                }}
-                className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-violet-500/30 bg-violet-600/15 text-xs font-medium text-violet-200"
-              >
-                <Database className="h-4 w-4" />
-                <span>SQL Setup</span>
-              </button>
+            <div className="pt-2 border-t border-white/[0.08]">
               <button
                 type="button"
                 onClick={() => {
                   setMoreOpen(false);
                   onLogout();
                 }}
-                className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 text-xs font-semibold text-rose-200"
+                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 text-xs font-semibold text-rose-200 hover:bg-rose-500/20 transition-colors"
               >
                 <LogOut className="h-4 w-4" />
                 <span>Sign out</span>

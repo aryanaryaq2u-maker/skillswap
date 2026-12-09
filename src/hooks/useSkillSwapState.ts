@@ -81,9 +81,6 @@ export interface ToastNotice {
 export function useSkillSwapState() {
   const [state, setState] = useState<WorkspaceState>(() => createEmptyWorkspace());
   const [authToken, setAuthToken] = useState<string | null>(null);
-  const [storageMode, setStorageMode] = useState<'supabase' | 'local-server'>('local-server');
-  const [supabaseConfigured, setSupabaseConfigured] = useState(false);
-  const [authSchemaReady, setAuthSchemaReady] = useState(false);
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
 
   const pushToast = useCallback(
@@ -102,7 +99,6 @@ export function useSkillSwapState() {
   }, []);
 
   useEffect(() => {
-    let mounted = true;
     // Clear any stale legacy unauthenticated browser caches from previous versions
     try {
       localStorage.removeItem('skillswap_state_v1');
@@ -110,31 +106,12 @@ export function useSkillSwapState() {
     } catch {
       // Ignore storage access errors
     }
-
-    fetch('/api/health')
-      .then((r) => r.json())
-      .then((h: { supabaseConfigured?: boolean; authSchemaReady?: boolean }) => {
-        if (!mounted) return;
-        setSupabaseConfigured(Boolean(h.supabaseConfigured));
-        setAuthSchemaReady(Boolean(h.authSchemaReady));
-      })
-      .catch(() => {
-        // Keep clean defaults
-      });
-
-    return () => {
-      mounted = false;
-    };
   }, []);
 
   const hydrateFromAuthResponse = useCallback(
     (res: AuthResponsePayload) => {
       setAuthBearerToken(res.token);
       setAuthToken(res.token);
-      setStorageMode(res.storageMode ?? 'local-server');
-      if (res.storageMode === 'supabase') {
-        setAuthSchemaReady(true);
-      }
 
       const ws = res.workspace ?? {};
       const user = ws.activeUser ?? res.profile;
@@ -166,12 +143,6 @@ export function useSkillSwapState() {
       if (res.error) return { error: res.error };
       hydrateFromAuthResponse(res);
       pushToast(`Welcome back, @${res.profile.username}`);
-      if (res.needsSqlUpgrade) {
-        pushToast(
-          'Run the updated SQL script in Supabase SQL Editor to enable cross-device sync.',
-          'info'
-        );
-      }
       return {};
     },
     [hydrateFromAuthResponse, pushToast]
@@ -188,12 +159,6 @@ export function useSkillSwapState() {
       if (res.error) return { error: res.error };
       hydrateFromAuthResponse(res);
       pushToast(`Account @${res.profile.username} created!`);
-      if (res.needsSqlUpgrade) {
-        pushToast(
-          'Run the updated SQL script in Supabase SQL Editor to persist across devices.',
-          'info'
-        );
-      }
       return {};
     },
     [hydrateFromAuthResponse, pushToast]
@@ -835,9 +800,6 @@ export function useSkillSwapState() {
 
   return {
     isAuthenticated,
-    storageMode,
-    supabaseConfigured,
-    authSchemaReady,
     profiles: state.profiles,
     activeUser,
     trades: state.trades,

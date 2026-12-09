@@ -3,7 +3,6 @@ import {
   Bookmark,
   Calendar,
   Compass,
-  Database,
   LogOut,
   Map,
   MessageSquare,
@@ -23,7 +22,6 @@ interface SidebarProps {
   pendingTradesCount: number;
   unreadMessagesCount: number;
   activeUser: UserProfile;
-  onOpenSqlModal: () => void;
   onLogout: () => void;
 }
 
@@ -48,14 +46,13 @@ export function Sidebar({
   pendingTradesCount,
   unreadMessagesCount,
   activeUser,
-  onOpenSqlModal,
   onLogout,
 }: SidebarProps) {
   const categories = Object.keys(categoryCounts) as SkillCategory[];
   const displayLabel = activeUser.displayName || activeUser.username || 'Member';
 
   return (
-    <aside className="hidden md:flex w-[240px] shrink-0 flex-col justify-between border-r border-white/[0.07] bg-[#0B1024] px-4 py-5 select-none">
+    <aside className="hidden md:flex w-[212px] lg:w-[240px] shrink-0 flex-col justify-between border-r border-white/[0.07] bg-[#0B1024] px-3.5 lg:px-4 py-5 select-none">
       <div className="space-y-6">
         {/* Brand */}
         <button
@@ -141,20 +138,12 @@ export function Sidebar({
         </div>
       </div>
 
-      {/* Bottom Supabase SQL Shortcut & Current Account Card */}
+      {/* Bottom Motivation & Current Account Card */}
       <div className="space-y-3 pt-4 border-t border-white/[0.06]">
         <div className="rounded-2xl bg-gradient-to-br from-violet-600/18 to-indigo-700/15 p-3.5 border border-violet-500/20">
           <p className="text-xs font-medium text-slate-200 leading-relaxed">
             Share what you know. Learn what inspires you.
           </p>
-          <button
-            type="button"
-            onClick={onOpenSqlModal}
-            className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-lg bg-white/[0.07] px-2.5 py-1.5 text-xs font-medium text-violet-200 hover:bg-white/[0.12] transition-colors"
-          >
-            <Database className="h-3.5 w-3.5" />
-            <span>Supabase SQL Setup</span>
-          </button>
         </div>
 
         <div className="flex items-center gap-2 rounded-xl bg-[#111734] p-2.5 border border-white/[0.06]">

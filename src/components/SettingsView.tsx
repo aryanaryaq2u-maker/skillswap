@@ -1,4 +1,4 @@
-import { Database, LogOut, Shield, UserCheck } from 'lucide-react';
+import { LogOut, Shield, UserCheck } from 'lucide-react';
 import type { SafetyReport, UserProfile } from '../types/skillswap';
 
 interface SettingsViewProps {
@@ -11,16 +11,12 @@ interface SettingsViewProps {
     sessionReminders: boolean;
     messages: boolean;
   };
-  storageMode: 'supabase' | 'local-server';
-  supabaseConfigured: boolean;
-  authSchemaReady: boolean;
   onUpdatePrefs: (prefs: {
     tradeRequests: boolean;
     sessionReminders: boolean;
     messages: boolean;
   }) => void;
   onUnblockUser: (id: string) => void;
-  onOpenSqlModal: () => void;
   onLogout: () => void;
 }
 
@@ -30,12 +26,8 @@ export function SettingsView({
   blockedIds,
   reports,
   notificationPrefs,
-  storageMode,
-  supabaseConfigured,
-  authSchemaReady,
   onUpdatePrefs,
   onUnblockUser,
-  onOpenSqlModal,
   onLogout,
 }: SettingsViewProps) {
   return (
@@ -43,33 +35,17 @@ export function SettingsView({
       <div>
         <h1 className="font-display text-2xl font-bold text-white">Settings & Safety</h1>
         <p className="text-sm text-slate-400">
-          Manage your signed-in account, database sync, notification preferences, and safety rules.
+          Manage your signed-in account, notification preferences, and safety rules.
         </p>
       </div>
 
-      {/* Signed-in Username & Database Sync Card */}
+      {/* Signed-in Username Card */}
       <section className="rounded-2xl border border-white/[0.08] bg-[#121833] p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="font-display text-base font-semibold text-white">
-              Account & Database Sync
-            </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              {storageMode === 'supabase'
-                ? 'Synced live with Supabase PostgreSQL using username & password auth (zero email rate limits).'
-                : supabaseConfigured && !authSchemaReady
-                ? 'Running instant server session — paste the updated SQL script in Supabase to enable cross-device sync.'
-                : 'Running instant server session.'}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onOpenSqlModal}
-            className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-violet-500/40 bg-violet-600/20 px-3.5 text-xs font-semibold text-violet-200 hover:bg-violet-600/35"
-          >
-            <Database className="h-3.5 w-3.5" />
-            <span>View SQL Editor Code</span>
-          </button>
+        <div>
+          <h2 className="font-display text-base font-semibold text-white">Account</h2>
+          <p className="text-xs text-slate-400 mt-0.5">
+            Signed in directly with your SkillSwap username and password.
+          </p>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3">

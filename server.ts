@@ -3,10 +3,9 @@ import crypto from 'crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import fs from 'fs';
 import path from 'path';
-import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI, Type } from '@google/genai';
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const SESSION_SECRET =
   (process.env.SESSION_SECRET || '').trim() || crypto.randomBytes(32).toString('hex');
 
@@ -136,12 +135,8 @@ function getGeminiClient(): GoogleGenAI | null {
 }
 
 function getSupabaseServerConfig() {
-  const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
-  const anonKey = (
-    process.env.SUPABASE_ANON_KEY ||
-    process.env.VITE_SUPABASE_ANON_KEY ||
-    ''
-  ).trim();
+  const url = (process.env.SUPABASE_URL || '').trim();
+  const anonKey = (process.env.SUPABASE_ANON_KEY || '').trim();
   const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
   return {
     url,
@@ -463,30 +458,19 @@ function validateUsernameServer(raw: unknown): {
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '1mb' }));
 
   app.get('/api/health', async (_req, res) => {
-    const sb = await probeSupabaseStatus();
+    const sb = getSupabaseServerConfig();
     const geminiConfigured = Boolean(
       process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
     );
     res.json({
       ok: true,
       supabaseConfigured: sb.configured,
-      schemaReady: sb.schemaReady,
-      authSchemaReady: sb.authSchemaReady,
       geminiConfigured,
     });
-  });
-
-  app.get('/api/supabase/sql', (_req, res) => {
-    try {
-      const sqlPath = path.resolve(process.cwd(), 'supabase', 'schema.sql');
-      const sql = fs.readFileSync(sqlPath, 'utf-8');
-      res.json({ sql });
-    } catch {
-      res.status(404).json({ error: 'SQL schema file not found.' });
-    }
   });
 
   // ---------------------------------------------------------------------------
@@ -584,7 +568,6 @@ async function startServer() {
       profile,
       workspace: buildLocalWorkspace(profileId),
       storageMode: 'local-server',
-      needsSqlUpgrade: sbStatus.configured && !sbStatus.authSchemaReady,
     });
   });
 
@@ -660,7 +643,6 @@ async function startServer() {
       profile: localStore.profilesById.get(record.id) ?? record.profile,
       workspace: buildLocalWorkspace(record.id),
       storageMode: 'local-server',
-      needsSqlUpgrade: sbStatus.configured && !sbStatus.authSchemaReady,
     });
   });
 
@@ -1039,8 +1021,13 @@ Use realistic steps, no paid-resource requirement, and keep the plan aligned to 
     }
   });
 
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -1048,9 +1035,14 @@ Use realistic steps, no paid-resource requirement, and keep the plan aligned to 
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(process.cwd(), 'dist');
+    const indexHtmlPath = path.join(distPath, 'index.html');
     app.use(express.static(distPath));
-    app.get('/{*splat}', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+    app.get('*', (_req, res) => {
+      if (fs.existsSync(indexHtmlPath)) {
+        res.sendFile(indexHtmlPath);
+      } else {
+        res.status(404).send('Production build not found.');
+      }
     });
   }
 
