@@ -135,8 +135,16 @@ function getGeminiClient(): GoogleGenAI | null {
 }
 
 function getSupabaseServerConfig() {
-  const url = (process.env.SUPABASE_URL || '').trim();
-  const anonKey = (process.env.SUPABASE_ANON_KEY || '').trim();
+  const url = (
+    process.env.SUPABASE_URL ||
+    process.env.NEXT_PUBLIC_SUPABASE_URL ||
+    ''
+  ).trim();
+  const anonKey = (
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+    ''
+  ).trim();
   const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
   return {
     url,

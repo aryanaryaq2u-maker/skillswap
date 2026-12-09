@@ -1,3 +1,4 @@
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type {
   ChallengeEntry,
   ChatMessage,
@@ -34,13 +35,315 @@ export interface AuthResponsePayload {
 }
 
 let inMemoryBearerToken: string | null = null;
+let directSessionToken: string | null = null;
+let activeTransport: 'api' | 'supabase-direct' = 'api';
+let apiEndpointUnavailable = false;
+
+let cachedSupabaseClient: SupabaseClient | null | undefined;
+
+function getDirectSupabaseClient(): SupabaseClient | null {
+  if (cachedSupabaseClient !== undefined) {
+    return cachedSupabaseClient;
+  }
+  const url = (import.meta.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
+  const key = (import.meta.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || '').trim();
+  if (!url || !key) {
+    cachedSupabaseClient = null;
+    return null;
+  }
+  cachedSupabaseClient = createClient(url, key, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+  });
+  return cachedSupabaseClient;
+}
 
 export function setAuthBearerToken(token: string | null) {
   inMemoryBearerToken = token;
+  if (!token) {
+    directSessionToken = null;
+    activeTransport = 'api';
+  }
 }
 
 export function getAuthBearerToken(): string | null {
   return inMemoryBearerToken;
+}
+
+function mapDbProfileToClient(row: Record<string, unknown>): UserProfile {
+  return {
+    id: String(row.id ?? ''),
+    username: String(row.username ?? ''),
+    displayName: String(row.display_name ?? row.displayName ?? row.username ?? ''),
+    photoURL: String(row.photo_url ?? row.photoURL ?? ''),
+    bio: String(row.bio ?? ''),
+    languages: Array.isArray(row.languages) ? row.languages.map(String) : [],
+    locationLabel: String(row.location_label ?? row.locationLabel ?? ''),
+    locationVisibility:
+      (String(row.location_visibility ?? row.locationVisibility ?? 'city') as
+        | 'city'
+        | 'region'
+        | 'hidden') || 'city',
+    distanceKm:
+      typeof row.distance_km === 'number'
+        ? row.distance_km
+        : typeof row.distanceKm === 'number'
+        ? row.distanceKm
+        : undefined,
+    teachingSkills: Array.isArray(row.teaching_skills ?? row.teachingSkills)
+      ? ((row.teaching_skills ?? row.teachingSkills) as UserProfile['teachingSkills'])
+      : [],
+    learningSkills: Array.isArray(row.learning_skills ?? row.learningSkills)
+      ? ((row.learning_skills ?? row.learningSkills) as UserProfile['learningSkills'])
+      : [],
+    availability: Array.isArray(row.availability) ? row.availability.map(String) : [],
+    availableNow: Boolean(row.available_now ?? row.availableNow),
+    sessionFormats: Array.isArray(row.session_formats ?? row.sessionFormats)
+      ? ((row.session_formats ?? row.sessionFormats) as UserProfile['sessionFormats'])
+      : ['online'],
+    preferredStyle: String(row.preferred_style ?? row.preferredStyle ?? ''),
+    learningGoals: String(row.learning_goals ?? row.learningGoals ?? ''),
+    ratingAvg: Number(row.rating_avg ?? row.ratingAvg ?? 0),
+    ratingCount: Number(row.rating_count ?? row.ratingCount ?? 0),
+    completedSwaps: Number(row.completed_swaps ?? row.completedSwaps ?? 0),
+    profileComplete: Number(row.profile_complete ?? row.profileComplete ?? 25),
+    isDemo: false,
+    createdAt: String(row.created_at ?? row.createdAt ?? new Date().toISOString()),
+  };
+}
+
+function mapDbWorkspaceToClient(
+  raw: Record<string, unknown>
+): NonNullable<AuthResponsePayload['workspace']> {
+  const toList = <T,>(
+    items: unknown,
+    mapper: (row: Record<string, unknown>) => T
+  ): T[] =>
+    Array.isArray(items) ? items.map((item) => mapper(item as Record<string, unknown>)) : [];
+
+  return {
+    activeUser: raw.activeUser
+      ? mapDbProfileToClient(raw.activeUser as Record<string, unknown>)
+      : null,
+    profiles: toList(raw.profiles, mapDbProfileToClient),
+    trades: toList(raw.trades, (t) => ({
+      id: String(t.id),
+      requesterId: String(t.requester_id),
+      recipientId: String(t.recipient_id),
+      requesterTeachSkill: String(t.requester_teach_skill),
+      requesterLearnSkill: String(t.requester_learn_skill),
+      recipientTeachSkill: String(t.recipient_teach_skill),
+      recipientLearnSkill: String(t.recipient_learn_skill),
+      goal: String(t.goal ?? ''),
+      sessionCount: Number(t.session_count ?? 2),
+      sessionMinutes: (Number(t.session_minutes ?? 45) as 30 | 45 | 60) || 45,
+      format: (String(t.format ?? 'online') as Trade['format']) || 'online',
+      status: (String(t.status ?? 'pending') as Trade['status']) || 'pending',
+      completedSessions: Number(t.completed_sessions ?? 0),
+      notes: String(t.notes ?? ''),
+      createdAt: String(t.created_at),
+      updatedAt: String(t.updated_at),
+    })),
+    conversations: toList(raw.conversations, (c) => ({
+      id: String(c.id),
+      tradeId: String(c.trade_id),
+      participantIds: Array.isArray(c.participant_ids) ? c.participant_ids.map(String) : [],
+      lastMessage: String(c.last_message ?? ''),
+      lastMessageAt: String(c.last_message_at),
+    })),
+    messages: toList(raw.messages, (m) => ({
+      id: String(m.id),
+      conversationId: String(m.conversation_id),
+      senderId: String(m.sender_id),
+      text: String(m.text),
+      messageType:
+        (String(m.message_type ?? 'text') as ChatMessage['messageType']) || 'text',
+      sessionId: m.session_id ? String(m.session_id) : undefined,
+      readBy: Array.isArray(m.read_by) ? m.read_by.map(String) : [],
+      createdAt: String(m.created_at),
+    })),
+    sessions: toList(raw.sessions, (s) => ({
+      id: String(s.id),
+      tradeId: String(s.trade_id),
+      participantIds: Array.isArray(s.participant_ids) ? s.participant_ids.map(String) : [],
+      proposedBy: String(s.proposed_by),
+      startAt: String(s.start_at),
+      timezone: String(s.timezone ?? 'UTC'),
+      durationMinutes: (Number(s.duration_minutes ?? 45) as 30 | 45 | 60) || 45,
+      status: (String(s.status ?? 'proposed') as Session['status']) || 'proposed',
+      meetingMode: (String(s.meeting_mode ?? 'online') as Session['meetingMode']) || 'online',
+      notes: String(s.notes ?? ''),
+      createdAt: String(s.created_at),
+    })),
+    reviews: toList(raw.reviews, (r) => ({
+      id: String(r.id),
+      tradeId: String(r.trade_id),
+      reviewerId: String(r.reviewer_id),
+      revieweeId: String(r.reviewee_id),
+      rating: Number(r.rating),
+      clarity: Number(r.clarity),
+      reliability: Number(r.reliability),
+      comment: String(r.comment),
+      goalsAchieved: Boolean(r.goals_achieved),
+      createdAt: String(r.created_at),
+    })),
+    roadmaps: toList(raw.roadmaps, (rm) => ({
+      id: String(rm.id),
+      userId: String(rm.user_id),
+      tradeId: rm.trade_id ? String(rm.trade_id) : undefined,
+      skillName: String(rm.skill_name),
+      currentLevel: (String(rm.current_level ?? 'Beginner') as Roadmap['currentLevel']) || 'Beginner',
+      targetGoal: String(rm.target_goal),
+      hoursPerWeek: Number(rm.hours_per_week ?? 3),
+      title: String(rm.title),
+      durationWeeks: Number(rm.duration_weeks ?? 4),
+      milestones: Array.isArray(rm.milestones)
+        ? (rm.milestones as Roadmap['milestones'])
+        : [],
+      firstSessionPlan: Array.isArray(rm.first_session_plan)
+        ? rm.first_session_plan.map(String)
+        : [],
+      disclaimer: String(rm.disclaimer ?? ''),
+      source: 'ai',
+      createdAt: String(rm.created_at),
+      updatedAt: String(rm.updated_at),
+    })),
+    challenges: toList(raw.challenges, (ch) => ({
+      id: String(ch.id),
+      title: String(ch.title),
+      description: String(ch.description),
+      skillTags: Array.isArray(ch.skill_tags) ? ch.skill_tags.map(String) : [],
+      startAt: String(ch.start_at),
+      endAt: String(ch.end_at),
+      badgeName: String(ch.badge_name),
+      active: Boolean(ch.active),
+    })),
+    challengeEntries: toList(raw.challengeEntries, (ce) => ({
+      id: String(ce.id),
+      challengeId: String(ce.challenge_id),
+      userId: String(ce.user_id),
+      submissionText: String(ce.submission_text),
+      proofNotes: ce.proof_url ? String(ce.proof_url) : '',
+      status: (String(ce.status ?? 'verified') as ChallengeEntry['status']) || 'verified',
+      createdAt: String(ce.created_at),
+    })),
+    bookmarks: Array.isArray(raw.bookmarks) ? raw.bookmarks.map(String) : [],
+    blockedIds: Array.isArray(raw.blockedIds) ? raw.blockedIds.map(String) : [],
+    reports: toList(raw.reports, (rp) => ({
+      id: String(rp.id),
+      reporterId: String(rp.reporter_id),
+      reportedUserId: String(rp.reported_user_id),
+      reason: String(rp.reason),
+      details: String(rp.details ?? ''),
+      status: (String(rp.status ?? 'open') as SafetyReport['status']) || 'open',
+      createdAt: String(rp.created_at),
+    })),
+  };
+}
+
+async function directSupabaseSignup(input: {
+  username: string;
+  password: string;
+  confirmPassword: string;
+  displayName?: string;
+}): Promise<AuthResponsePayload> {
+  const client = getDirectSupabaseClient();
+  if (!client) {
+    return {
+      token: '',
+      profile: {} as UserProfile,
+      error: 'Authentication service unavailable. Please verify Supabase environment configuration.',
+    };
+  }
+  if (input.password !== input.confirmPassword) {
+    return {
+      token: '',
+      profile: {} as UserProfile,
+      error: 'Password 1 and Confirm Password (Password 2) do not match.',
+    };
+  }
+
+  const { data, error } = await client.rpc('skillswap_register_user', {
+    p_username: input.username,
+    p_password: input.password,
+    p_display_name: input.displayName?.trim() || null,
+  });
+
+  if (error || !data) {
+    return {
+      token: '',
+      profile: {} as UserProfile,
+      error: error?.message || 'Could not create account.',
+    };
+  }
+
+  const resObj = data as { session_token: string; profile: Record<string, unknown> };
+  const profile = mapDbProfileToClient(resObj.profile);
+  directSessionToken = resObj.session_token;
+  activeTransport = 'supabase-direct';
+
+  const wsRes = await client.rpc('skillswap_fetch_workspace', {
+    p_session_token: resObj.session_token,
+  });
+  const workspace = wsRes.data
+    ? mapDbWorkspaceToClient(wsRes.data as Record<string, unknown>)
+    : { activeUser: profile };
+
+  return {
+    token: resObj.session_token,
+    profile,
+    workspace,
+    storageMode: 'supabase',
+  };
+}
+
+async function directSupabaseLogin(input: {
+  username: string;
+  password: string;
+}): Promise<AuthResponsePayload> {
+  const client = getDirectSupabaseClient();
+  if (!client) {
+    return {
+      token: '',
+      profile: {} as UserProfile,
+      error: 'Authentication service unavailable. Please verify Supabase environment configuration.',
+    };
+  }
+
+  const { data, error } = await client.rpc('skillswap_login_user', {
+    p_username: input.username,
+    p_password: input.password,
+  });
+
+  if (error || !data) {
+    return {
+      token: '',
+      profile: {} as UserProfile,
+      error: error?.message || 'Invalid username or password.',
+    };
+  }
+
+  const resObj = data as { session_token: string; profile: Record<string, unknown> };
+  const profile = mapDbProfileToClient(resObj.profile);
+  directSessionToken = resObj.session_token;
+  activeTransport = 'supabase-direct';
+
+  const wsRes = await client.rpc('skillswap_fetch_workspace', {
+    p_session_token: resObj.session_token,
+  });
+  const workspace = wsRes.data
+    ? mapDbWorkspaceToClient(wsRes.data as Record<string, unknown>)
+    : { activeUser: profile };
+
+  return {
+    token: resObj.session_token,
+    profile,
+    workspace,
+    storageMode: 'supabase',
+  };
 }
 
 export async function apiSignupWithUsername(input: {
@@ -49,12 +352,27 @@ export async function apiSignupWithUsername(input: {
   confirmPassword: string;
   displayName?: string;
 }): Promise<AuthResponsePayload> {
+  if (apiEndpointUnavailable && getDirectSupabaseClient()) {
+    return directSupabaseSignup(input);
+  }
   try {
     const resp = await fetch('/api/auth/signup', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input),
     });
+
+    if (resp.status === 404 || resp.status >= 502) {
+      apiEndpointUnavailable = true;
+      return directSupabaseSignup(input);
+    }
+
+    const contentType = resp.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      apiEndpointUnavailable = true;
+      return directSupabaseSignup(input);
+    }
+
     const json = (await resp.json().catch(() => ({}))) as Partial<AuthResponsePayload> & {
       error?: string;
     };
@@ -62,20 +380,15 @@ export async function apiSignupWithUsername(input: {
       return {
         token: '',
         profile: {} as UserProfile,
-        error:
-          json.error ||
-          (resp.status === 404
-            ? 'Authentication service unavailable (404). Please refresh or restart the server.'
-            : `Could not create account (${resp.status}).`),
+        error: json.error || `Could not create account (${resp.status}).`,
       };
     }
+    activeTransport = 'api';
+    directSessionToken = null;
     return json as AuthResponsePayload;
   } catch {
-    return {
-      token: '',
-      profile: {} as UserProfile,
-      error: 'Unable to reach the server. Please check your connection and try again.',
-    };
+    apiEndpointUnavailable = true;
+    return directSupabaseSignup(input);
   }
 }
 
@@ -83,12 +396,27 @@ export async function apiLoginWithUsername(input: {
   username: string;
   password: string;
 }): Promise<AuthResponsePayload> {
+  if (apiEndpointUnavailable && getDirectSupabaseClient()) {
+    return directSupabaseLogin(input);
+  }
   try {
     const resp = await fetch('/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input),
     });
+
+    if (resp.status === 404 || resp.status >= 502) {
+      apiEndpointUnavailable = true;
+      return directSupabaseLogin(input);
+    }
+
+    const contentType = resp.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      apiEndpointUnavailable = true;
+      return directSupabaseLogin(input);
+    }
+
     const json = (await resp.json().catch(() => ({}))) as Partial<AuthResponsePayload> & {
       error?: string;
     };
@@ -96,26 +424,39 @@ export async function apiLoginWithUsername(input: {
       return {
         token: '',
         profile: {} as UserProfile,
-        error:
-          json.error ||
-          (resp.status === 404
-            ? 'Authentication service unavailable (404). Please refresh or restart the server.'
-            : 'Invalid username or password.'),
+        error: json.error || 'Invalid username or password.',
       };
     }
+    activeTransport = 'api';
+    directSessionToken = null;
     return json as AuthResponsePayload;
   } catch {
-    return {
-      token: '',
-      profile: {} as UserProfile,
-      error: 'Unable to reach the server. Please check your connection and try again.',
-    };
+    apiEndpointUnavailable = true;
+    return directSupabaseLogin(input);
   }
 }
 
 export async function apiLogoutSession(): Promise<void> {
   const token = inMemoryBearerToken;
+  const sbToken = directSessionToken;
+  const transport = activeTransport;
+
   inMemoryBearerToken = null;
+  directSessionToken = null;
+  activeTransport = 'api';
+
+  if (transport === 'supabase-direct' && sbToken) {
+    const client = getDirectSupabaseClient();
+    if (client) {
+      try {
+        await client.rpc('skillswap_logout_user', { p_session_token: sbToken });
+      } catch {
+        // Best-effort direct Supabase logout
+      }
+    }
+    return;
+  }
+
   if (!token) return;
   try {
     await fetch('/api/auth/logout', {
@@ -129,10 +470,93 @@ export async function apiLogoutSession(): Promise<void> {
   }
 }
 
+async function syncViaDirectSupabase(
+  action: string,
+  payload: unknown
+): Promise<{ error?: string }> {
+  const client = getDirectSupabaseClient();
+  const sbToken = directSessionToken;
+  if (!client || !sbToken) {
+    return { error: 'Not signed in' };
+  }
+  const obj = (payload ?? {}) as Record<string, unknown>;
+  const rpcMap: Record<string, { fn: string; args: Record<string, unknown> }> = {
+    saveProfile: {
+      fn: 'skillswap_save_profile',
+      args: { p_session_token: sbToken, p_profile: payload },
+    },
+    saveTrade: {
+      fn: 'skillswap_save_trade',
+      args: { p_session_token: sbToken, p_trade: payload },
+    },
+    saveConversation: {
+      fn: 'skillswap_save_conversation',
+      args: { p_session_token: sbToken, p_conv: payload },
+    },
+    insertMessage: {
+      fn: 'skillswap_insert_message',
+      args: { p_session_token: sbToken, p_msg: payload },
+    },
+    saveSession: {
+      fn: 'skillswap_save_session',
+      args: { p_session_token: sbToken, p_session: payload },
+    },
+    insertReview: {
+      fn: 'skillswap_insert_review',
+      args: { p_session_token: sbToken, p_review: payload },
+    },
+    saveRoadmap: {
+      fn: 'skillswap_save_roadmap',
+      args: { p_session_token: sbToken, p_roadmap: payload },
+    },
+    toggleBookmark: {
+      fn: 'skillswap_toggle_bookmark',
+      args: {
+        p_session_token: sbToken,
+        p_target_user_id: obj.targetUserId,
+        p_bookmarked: Boolean(obj.isBookmarked),
+      },
+    },
+    insertChallenge: {
+      fn: 'skillswap_insert_challenge',
+      args: { p_session_token: sbToken, p_challenge: payload },
+    },
+    upsertChallengeEntry: {
+      fn: 'skillswap_upsert_challenge_entry',
+      args: { p_session_token: sbToken, p_entry: payload },
+    },
+    insertReport: {
+      fn: 'skillswap_insert_report',
+      args: { p_session_token: sbToken, p_report: payload },
+    },
+    toggleBlock: {
+      fn: 'skillswap_toggle_block',
+      args: {
+        p_session_token: sbToken,
+        p_target_user_id: obj.targetUserId,
+      },
+    },
+  };
+
+  const target = rpcMap[action];
+  if (!target) {
+    return { error: 'Unknown sync action.' };
+  }
+  const { error } = await client.rpc(target.fn, target.args);
+  if (error) {
+    return { error: error.message };
+  }
+  return {};
+}
+
 export async function syncWorkspaceAction(
   action: string,
   payload: unknown
 ): Promise<{ error?: string }> {
+  if (activeTransport === 'supabase-direct') {
+    return syncViaDirectSupabase(action, payload);
+  }
+
   const token = inMemoryBearerToken;
   if (!token) return { error: 'Not signed in' };
   try {
@@ -144,12 +568,18 @@ export async function syncWorkspaceAction(
       },
       body: JSON.stringify({ action, payload }),
     });
+    if (resp.status === 404 && directSessionToken) {
+      return syncViaDirectSupabase(action, payload);
+    }
     if (!resp.ok) {
       const err = (await resp.json().catch(() => ({}))) as { error?: string };
       return { error: err.error || 'Sync failed' };
     }
     return {};
   } catch {
+    if (directSessionToken) {
+      return syncViaDirectSupabase(action, payload);
+    }
     return { error: 'Network sync error' };
   }
 }
