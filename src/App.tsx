@@ -22,11 +22,24 @@ export default function App() {
   const store = useSkillSwapState();
 
   const [activeView, setActiveView] = useState<AppView>('discover');
+  const [lastNonMessageView, setLastNonMessageView] = useState<AppView>('discover');
   const [selectedCategory, setSelectedCategory] = useState<SkillCategory>('All Skills');
   const [inspectedProfile, setInspectedProfile] = useState<UserProfile | null>(null);
   const [exchangePartner, setExchangePartner] = useState<UserProfile | null>(null);
   const [exchangeOpen, setExchangeOpen] = useState(false);
   const [focusedTradeId, setFocusedTradeId] = useState<string | null>(null);
+
+  const navigateToView = (view: AppView) => {
+    if (view !== 'messages') {
+      setLastNonMessageView(view);
+    }
+    setActiveView(view);
+  };
+
+  const activeUserPresence = store.getPresence(
+    store.activeUser.id,
+    store.activeUser.lastSeenAt
+  );
 
   const categoryCounts = useMemo(() => {
     const others = store.profiles.filter(
@@ -140,20 +153,21 @@ export default function App() {
       {/* Desktop & Tablet Left Sidebar */}
       <Sidebar
         activeView={activeView}
-        onSelectView={setActiveView}
+        onSelectView={navigateToView}
         selectedCategory={selectedCategory}
         onSelectCategory={setSelectedCategory}
         categoryCounts={categoryCounts}
         pendingTradesCount={pendingTradesCount}
         unreadMessagesCount={unreadMessagesCount}
         activeUser={store.activeUser}
+        presence={activeUserPresence}
         onLogout={store.logout}
       />
 
       {/* Mobile Header + Social-Style Bottom Navigation Bar */}
       <MobileNav
         activeView={activeView}
-        onSelectView={setActiveView}
+        onSelectView={navigateToView}
         onOpenQuickTrade={() => openQuickTrade()}
         pendingTradesCount={pendingTradesCount}
         unreadMessagesCount={unreadMessagesCount}
@@ -162,11 +176,16 @@ export default function App() {
         onMarkNotificationRead={store.markNotificationRead}
         onMarkAllNotificationsRead={store.markAllNotificationsRead}
         activeUser={store.activeUser}
+        presence={activeUserPresence}
         onLogout={store.logout}
       />
 
       {/* Main Content Area (padded bottom on mobile for fixed bottom nav) */}
-      <main className="flex-1 min-w-0 px-4 py-5 sm:px-6 lg:px-8 pb-24 md:pb-8 overflow-x-hidden">
+      <main
+        className={`flex-1 min-w-0 px-4 py-5 sm:px-6 lg:px-8 overflow-x-hidden ${
+          activeView === 'messages' ? 'pb-0 md:pb-8' : 'pb-24 md:pb-8'
+        }`}
+      >
         <div className="mx-auto max-w-[1220px]">
           {activeView === 'discover' && (
             <DiscoverView
@@ -176,18 +195,19 @@ export default function App() {
               onSelectCategory={setSelectedCategory}
               bookmarkedIds={store.activeBookmarks}
               blockedIds={store.activeBlockedIds}
+              getPresence={store.getPresence}
               onToggleBookmark={store.toggleBookmark}
               onOpenProfile={(p) => setInspectedProfile(p)}
               onQuickTrade={(p) => openQuickTrade(p)}
-              onOpenProfileEditor={() => setActiveView('profile')}
-              onOpenSettings={() => setActiveView('settings')}
+              onOpenProfileEditor={() => navigateToView('profile')}
+              onOpenSettings={() => navigateToView('settings')}
               notifications={store.notifications}
               pendingNotificationsCount={combinedBellCount}
               onMarkNotificationRead={store.markNotificationRead}
               onMarkAllNotificationsRead={store.markAllNotificationsRead}
-              onOpenTrades={() => setActiveView('trades')}
-              onOpenMessages={() => setActiveView('messages')}
-              onOpenSchedule={() => setActiveView('schedule')}
+              onOpenTrades={() => navigateToView('trades')}
+              onOpenMessages={() => navigateToView('messages')}
+              onOpenSchedule={() => navigateToView('schedule')}
             />
           )}
 
@@ -197,18 +217,19 @@ export default function App() {
               profiles={store.profiles}
               trades={store.trades}
               reviews={store.reviews}
+              getPresence={store.getPresence}
               onUpdateStatus={store.updateTradeStatus}
               onIncrementProgress={store.incrementTradeProgress}
               onOpenChat={(tradeId) => {
                 setFocusedTradeId(tradeId);
-                setActiveView('messages');
+                navigateToView('messages');
               }}
               onOpenSchedule={(tradeId) => {
                 setFocusedTradeId(tradeId);
-                setActiveView('schedule');
+                navigateToView('schedule');
               }}
               onSubmitReview={store.submitReview}
-              onBrowseDiscover={() => setActiveView('discover')}
+              onBrowseDiscover={() => navigateToView('discover')}
             />
           )}
 
@@ -220,6 +241,8 @@ export default function App() {
               conversations={store.conversations}
               messages={store.messages}
               initialTradeId={focusedTradeId}
+              getPresence={store.getPresence}
+              onBack={() => navigateToView(lastNonMessageView)}
               onSendMessage={store.sendMessage}
               onMarkConversationRead={store.markConversationRead}
               onProposeSession={store.proposeSession}
@@ -249,12 +272,14 @@ export default function App() {
 
           {activeView === 'bookmarks' && (
             <BookmarksView
+              activeUser={store.activeUser}
               profiles={store.profiles}
               bookmarkedIds={store.activeBookmarks}
+              getPresence={store.getPresence}
               onToggleBookmark={store.toggleBookmark}
               onOpenProfile={(p) => setInspectedProfile(p)}
               onQuickTrade={(p) => openQuickTrade(p)}
-              onBrowseDiscover={() => setActiveView('discover')}
+              onBrowseDiscover={() => navigateToView('discover')}
             />
           )}
 
@@ -271,6 +296,7 @@ export default function App() {
           {activeView === 'profile' && (
             <ProfileEditorView
               activeUser={store.activeUser}
+              presence={activeUserPresence}
               onSave={store.updateProfile}
             />
           )}
@@ -295,6 +321,7 @@ export default function App() {
         <ProfileDetailModal
           profile={inspectedProfile}
           activeUser={store.activeUser}
+          presence={store.getPresence(inspectedProfile.id, inspectedProfile.lastSeenAt)}
           reviews={store.reviews}
           allProfiles={store.profiles}
           isBookmarked={store.activeBookmarks.includes(inspectedProfile.id)}
@@ -326,7 +353,7 @@ export default function App() {
           onSubmit={async (payload) => {
             await store.createExchangeRequest(payload);
             setExchangeOpen(false);
-            setActiveView('trades');
+            navigateToView('trades');
           }}
         />
       )}

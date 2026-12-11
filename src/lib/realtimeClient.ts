@@ -9,7 +9,9 @@ export type RealtimeEventType =
   | 'session:updated'
   | 'profile:updated'
   | 'review:created'
-  | 'notification:new';
+  | 'notification:new'
+  | 'presence:snapshot'
+  | 'presence:update';
 
 export interface RealtimeMessageEnvelope {
   type: RealtimeEventType | 'ws:connected';
@@ -23,6 +25,7 @@ interface RealtimeCallbacks {
   token: string;
   onEvent: (event: RealtimeMessageEnvelope) => void;
   onReconnected?: () => void;
+  onConnectionChange?: (connected: boolean) => void;
 }
 
 let activeWs: WebSocket | null = null;
@@ -48,6 +51,7 @@ export function disconnectRealtime() {
   }
   if (activeChannel) {
     const sb = getDirectSupabaseClient();
+    activeChannel.untrack().catch(() => {});
     if (sb) {
       sb.removeChannel(activeChannel).catch(() => {});
     }
@@ -60,6 +64,7 @@ export function connectRealtime({
   token,
   onEvent,
   onReconnected,
+  onConnectionChange,
 }: RealtimeCallbacks): () => void {
   const sessionKey = `${userId}:${token.slice(0, 12)}`;
   if (currentSessionKey === sessionKey && (activeWs || activeChannel)) {
@@ -73,6 +78,12 @@ export function connectRealtime({
   let disposed = false;
   let retryAttempt = 0;
   let hasOpenedOnce = false;
+  let wsOpen = false;
+  let channelOpen = false;
+
+  const notifyConnection = () => {
+    onConnectionChange?.(wsOpen || channelOpen);
+  };
 
   const shouldDeliverToUser = (env: RealtimeMessageEnvelope) => {
     if (env.senderId && env.senderId === userId) return false;
@@ -83,8 +94,6 @@ export function connectRealtime({
   // 1. Primary Express /ws WebSocket transport
   const openWebSocket = () => {
     if (disposed || wsDisabledByHost || typeof window === 'undefined') return;
-    // Direct supabase-only sessions use non-HMAC random hex tokens that /ws cannot verify via SESSION_SECRET;
-    // only connect /ws when using an HMAC server session token (contains ".")
     if (!token.includes('.')) return;
 
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -96,7 +105,9 @@ export function connectRealtime({
       ws.onopen = () => {
         const reconnecting = hasOpenedOnce;
         hasOpenedOnce = true;
+        wsOpen = true;
         retryAttempt = 0;
+        notifyConnection();
         if (reconnecting && onReconnected) {
           onReconnected();
         }
@@ -114,13 +125,14 @@ export function connectRealtime({
       };
 
       ws.onclose = (evt) => {
+        wsOpen = false;
+        notifyConnection();
         if (disposed) return;
         activeWs = null;
         if (evt.code === 1008 || evt.code === 4001) {
           wsDisabledByHost = true;
           return;
         }
-        // If initial handshake never succeeded on static host after 2 attempts, stop retrying /ws and rely on Supabase Realtime
         if (!hasOpenedOnce && retryAttempt >= 2) {
           wsDisabledByHost = true;
           return;
@@ -140,12 +152,13 @@ export function connectRealtime({
 
   openWebSocket();
 
-  // 2. Supabase Realtime WebSocket Broadcast Channel (works on both Node server & static deployments)
+  // 2. Supabase Realtime WebSocket Broadcast + Presence Channel
   const sb = getDirectSupabaseClient();
   if (sb) {
     const channel = sb.channel('skillswap-live', {
       config: {
         broadcast: { self: false },
+        presence: { key: userId },
       },
     });
     channel
@@ -156,9 +169,43 @@ export function connectRealtime({
           onEvent(env);
         }
       })
-      .subscribe((status) => {
-        if (status === 'SUBSCRIBED' && hasOpenedOnce && onReconnected) {
-          onReconnected();
+      .on('presence', { event: 'sync' }, () => {
+        const stateMap = channel.presenceState<{ userId?: string; onlineAt?: string }>();
+        const onlineUserIds = Object.keys(stateMap);
+        onEvent({
+          type: 'presence:snapshot',
+          payload: { onlineUserIds },
+        });
+      })
+      .on('presence', { event: 'join' }, ({ key }) => {
+        if (!key) return;
+        onEvent({
+          type: 'presence:update',
+          payload: { userId: key, isOnline: true, lastSeenAt: new Date().toISOString() },
+        });
+      })
+      .on('presence', { event: 'leave' }, ({ key }) => {
+        if (!key) return;
+        onEvent({
+          type: 'presence:update',
+          payload: { userId: key, isOnline: false, lastSeenAt: new Date().toISOString() },
+        });
+      })
+      .subscribe(async (status) => {
+        if (status === 'SUBSCRIBED') {
+          channelOpen = true;
+          notifyConnection();
+          try {
+            await channel.track({ userId, onlineAt: new Date().toISOString() });
+          } catch {
+            // Presence tracking optional
+          }
+          if (hasOpenedOnce && onReconnected) {
+            onReconnected();
+          }
+        } else if (status === 'CLOSED' || status === 'CHANNEL_ERROR') {
+          channelOpen = false;
+          notifyConnection();
         }
       });
     activeChannel = channel;
@@ -166,6 +213,9 @@ export function connectRealtime({
 
   return () => {
     disposed = true;
+    wsOpen = false;
+    channelOpen = false;
+    notifyConnection();
     disconnectRealtime();
   };
 }

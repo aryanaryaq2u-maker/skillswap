@@ -167,6 +167,10 @@ function mapDbProfileToClient(row: Record<string, unknown>): UserProfile {
     completedSwaps: Number(row.completed_swaps ?? row.completedSwaps ?? 0),
     profileComplete: Number(row.profile_complete ?? row.profileComplete ?? 25),
     isDemo: false,
+    lastSeenAt:
+      row.last_seen_at || row.lastSeenAt
+        ? String(row.last_seen_at ?? row.lastSeenAt)
+        : undefined,
     createdAt: String(row.created_at ?? row.createdAt ?? new Date().toISOString()),
   };
 }

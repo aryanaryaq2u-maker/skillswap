@@ -43,6 +43,7 @@ import {
   computeProfileCompletion,
   validateRoadmapJson,
 } from '../utils/matching';
+import { resolvePresenceStatus, type PresenceStatusInfo } from '../utils/presence';
 import { dedupeLanguages } from '../utils/profileFields';
 
 interface WorkspaceState {
@@ -131,6 +132,15 @@ export function useSkillSwapState() {
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [isRestoringSession, setIsRestoringSession] = useState<boolean>(() => hasStoredSession());
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
+  const [onlineUserIds, setOnlineUserIds] = useState<Record<string, boolean>>({});
+  const [lastSeenByUser, setLastSeenByUser] = useState<Record<string, string>>({});
+  const [realtimeConnected, setRealtimeConnected] = useState(false);
+  const [presenceNowMs, setPresenceNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setPresenceNowMs(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
 
   const pushToast = useCallback(
     (message: string, type: ToastNotice['type'] = 'success') => {
@@ -185,6 +195,13 @@ export function useSkillSwapState() {
       reports: Array.isArray(ws.reports) ? ws.reports : [],
       notifications: Array.isArray(ws.notifications) ? ws.notifications : [],
     }));
+    if (Array.isArray(ws.profiles)) {
+      const initialLastSeen: Record<string, string> = {};
+      for (const p of ws.profiles) {
+        if (p.lastSeenAt) initialLastSeen[p.id] = p.lastSeenAt;
+      }
+      setLastSeenByUser((prev) => ({ ...prev, ...initialLastSeen }));
+    }
   }, []);
 
   useEffect(() => {
@@ -361,6 +378,40 @@ export function useSkillSwapState() {
           }));
           break;
         }
+        case 'presence:snapshot': {
+          const ids = Array.isArray(payload.onlineUserIds)
+            ? payload.onlineUserIds.map(String)
+            : [];
+          const nextOnline: Record<string, boolean> = {};
+          for (const id of ids) {
+            nextOnline[id] = true;
+          }
+          setOnlineUserIds(nextOnline);
+          if (payload.lastSeenByUser && typeof payload.lastSeenByUser === 'object') {
+            setLastSeenByUser((prev) => ({
+              ...prev,
+              ...(payload.lastSeenByUser as Record<string, string>),
+            }));
+          }
+          break;
+        }
+        case 'presence:update': {
+          const targetId = String(payload.userId ?? '');
+          if (!targetId) return;
+          const isOnline = Boolean(payload.isOnline);
+          const seenAt =
+            typeof payload.lastSeenAt === 'string' && payload.lastSeenAt
+              ? payload.lastSeenAt
+              : new Date().toISOString();
+          setOnlineUserIds((prev) => {
+            if (isOnline) return { ...prev, [targetId]: true };
+            const copy = { ...prev };
+            delete copy[targetId];
+            return copy;
+          });
+          setLastSeenByUser((prev) => ({ ...prev, [targetId]: seenAt }));
+          break;
+        }
         default:
           break;
       }
@@ -370,6 +421,8 @@ export function useSkillSwapState() {
 
   useEffect(() => {
     if (!isAuthenticated || !authToken || !activeUserId) {
+      setRealtimeConnected(false);
+      setOnlineUserIds({});
       disconnectRealtime();
       return;
     }
@@ -378,6 +431,18 @@ export function useSkillSwapState() {
       userId: activeUserId,
       token: authToken,
       onEvent: handleRealtimeEvent,
+      onConnectionChange: (connected) => {
+        setRealtimeConnected(connected);
+        setOnlineUserIds((prev) => {
+          if (connected) return { ...prev, [activeUserId]: true };
+          const copy = { ...prev };
+          delete copy[activeUserId];
+          return copy;
+        });
+        if (!connected) {
+          setLastSeenByUser((prev) => ({ ...prev, [activeUserId]: new Date().toISOString() }));
+        }
+      },
       onReconnected: async () => {
         const refreshed = await apiRefreshWorkspace();
         if (refreshed) {
@@ -1401,6 +1466,22 @@ export function useSkillSwapState() {
     [state.notifications, activeUserId]
   );
 
+  const getPresence = useCallback(
+    (profileId: string, profileLastSeenAt?: string): PresenceStatusInfo => {
+      const isOnline =
+        profileId === activeUserId
+          ? Boolean(onlineUserIds[profileId] || realtimeConnected)
+          : Boolean(onlineUserIds[profileId]);
+      const lastSeenAt = lastSeenByUser[profileId] ?? profileLastSeenAt;
+      return resolvePresenceStatus({
+        isOnline,
+        lastSeenAt,
+        nowMs: presenceNowMs,
+      });
+    },
+    [activeUserId, onlineUserIds, realtimeConnected, lastSeenByUser, presenceNowMs]
+  );
+
   return {
     isAuthenticated,
     isRestoringSession,
@@ -1420,6 +1501,7 @@ export function useSkillSwapState() {
     notifications: state.notifications,
     unreadNotificationsCount,
     notificationPrefs: state.notificationPrefs,
+    getPresence,
     toasts,
     dismissToast,
     pushToast,

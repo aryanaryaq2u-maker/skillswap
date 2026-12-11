@@ -37,6 +37,7 @@ create table if not exists public.profiles (
 );
 
 alter table public.profiles add column if not exists username text unique;
+alter table public.profiles add column if not exists last_seen_at timestamptz;
 
 -- 2. USERNAME + PASSWORD ACCOUNTS & SESSIONS (NO EMAIL REQUIRED / NO RATE LIMIT)
 create table if not exists public.app_accounts (

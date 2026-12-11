@@ -18,7 +18,10 @@ export interface SkillItem {
   name: string;
   category: Exclude<SkillCategory, 'All Skills'>;
   level: ProficiencyLevel;
+  specialization?: string;
 }
+
+export type PresenceState = 'online' | 'recently_seen' | 'offline';
 
 export interface UserProfile {
   id: string;
@@ -45,6 +48,7 @@ export interface UserProfile {
   completedSwaps: number;
   profileComplete: number;
   isDemo?: boolean;
+  lastSeenAt?: string;
   createdAt: string;
 }
 

@@ -29,28 +29,47 @@ export function computeMatchScore(
   currentUser: UserProfile,
   candidate: UserProfile
 ): MatchExplanation {
-  const myLearn = currentUser.learningSkills.map((s) => s.name);
-  const myTeach = currentUser.teachingSkills.map((s) => s.name);
-  const theirTeach = candidate.teachingSkills.map((s) => s.name);
-  const theirLearn = candidate.learningSkills.map((s) => s.name);
+  const myLearn = currentUser.learningSkills;
+  const myTeach = currentUser.teachingSkills;
+  const theirTeach = candidate.teachingSkills;
+  const theirLearn = candidate.learningSkills;
 
-  const sharedLearningFit = myLearn.filter((wanted) =>
-    theirTeach.some(
-      (offered) =>
-        normalize(offered) === normalize(wanted) ||
-        normalize(offered).includes(normalize(wanted)) ||
-        normalize(wanted).includes(normalize(offered))
-    )
-  );
+  const skillTextMatch = (a: { name: string; specialization?: string }, b: { name: string; specialization?: string }) => {
+    const aText = normalize(a.specialization || a.name);
+    const bText = normalize(b.specialization || b.name);
+    const aName = normalize(a.name);
+    const bName = normalize(b.name);
+    return (
+      aName === bName ||
+      aName.includes(bName) ||
+      bName.includes(aName) ||
+      (aText.length > 0 && bText.length > 0 && (aText === bText || aText.includes(bText) || bText.includes(aText)))
+    );
+  };
 
-  const reciprocalFit = theirLearn.filter((theirWant) =>
-    myTeach.some(
-      (myOffer) =>
-        normalize(myOffer) === normalize(theirWant) ||
-        normalize(myOffer).includes(normalize(theirWant)) ||
-        normalize(theirWant).includes(normalize(myOffer))
+  const sharedLearningFit = myLearn
+    .filter((wanted) => theirTeach.some((offered) => skillTextMatch(wanted, offered)))
+    .map((s) => s.name);
+
+  const reciprocalFit = theirLearn
+    .filter((theirWant) => myTeach.some((myOffer) => skillTextMatch(theirWant, myOffer)))
+    .map((s) => s.name);
+
+  const categoryLearningFit = myLearn
+    .filter(
+      (wanted) =>
+        !sharedLearningFit.includes(wanted.name) &&
+        theirTeach.some((offered) => normalize(offered.category) === normalize(wanted.category))
     )
-  );
+    .map((s) => s.category);
+
+  const categoryReciprocalFit = theirLearn
+    .filter(
+      (theirWant) =>
+        !reciprocalFit.includes(theirWant.name) &&
+        myTeach.some((myOffer) => normalize(myOffer.category) === normalize(theirWant.category))
+    )
+    .map((s) => s.category);
 
   const availabilityOverlap = currentUser.availability.filter((slot) =>
     candidate.availability.some((cSlot) => normalize(cSlot) === normalize(slot))
@@ -64,35 +83,47 @@ export function computeMatchScore(
     candidate.sessionFormats.includes(fmt)
   ) as SessionFormat[];
 
+  const hasLearningFit = sharedLearningFit.length > 0 || categoryLearningFit.length > 0;
+  const hasReciprocalFit = reciprocalFit.length > 0 || categoryReciprocalFit.length > 0;
+
   let score = 0;
-  score += sharedLearningFit.length * 35;
-  score += reciprocalFit.length * 35;
+  score += sharedLearningFit.length * 35 + categoryLearningFit.length * 22;
+  score += reciprocalFit.length * 35 + categoryReciprocalFit.length * 22;
   if (sharedLearningFit.length > 0 && reciprocalFit.length > 0) {
     score += 15; // Mutual two-way synergy bonus
+  } else if (hasLearningFit && hasReciprocalFit) {
+    score += 10; // Mutual two-way category synergy bonus
   }
   score += Math.min(10, availabilityOverlap.length * 5);
   score += Math.min(5, sharedLanguages.length * 5);
   score += sharedFormats.length > 0 ? 5 : 0;
+  if (candidate.ratingAvg > 0) {
+    score += Math.round((candidate.ratingAvg / 5) * 5);
+  }
 
   let matchStrength: MatchExplanation['matchStrength'] = 'weak';
-  if (sharedLearningFit.length > 0 && reciprocalFit.length > 0) {
+  if (hasLearningFit && hasReciprocalFit) {
     matchStrength = 'strong';
-  } else if (sharedLearningFit.length > 0 || reciprocalFit.length > 0) {
+  } else if (hasLearningFit || hasReciprocalFit) {
     matchStrength = 'possible';
   }
 
+  const partnerFirstName = (candidate.displayName || candidate.username || 'Partner').split(' ')[0];
+  const learnSummary = [...sharedLearningFit, ...categoryLearningFit];
+  const teachSummary = [...reciprocalFit, ...categoryReciprocalFit];
+
   const reasons: string[] = [];
-  if (sharedLearningFit.length > 0 && reciprocalFit.length > 0) {
+  if (hasLearningFit && hasReciprocalFit) {
     reasons.push(
-      `Reciprocal match: you can teach ${reciprocalFit[0]}, and ${candidate.displayName.split(' ')[0]} teaches ${sharedLearningFit[0]} which you want to learn.`
+      `Reciprocal match: you can teach ${teachSummary[0]}, and ${partnerFirstName} teaches ${learnSummary[0]} which you want to learn.`
     );
-  } else if (sharedLearningFit.length > 0) {
+  } else if (hasLearningFit) {
     reasons.push(
-      `${candidate.displayName.split(' ')[0]} teaches ${sharedLearningFit.join(', ')}, though they have not listed your current teaching skills yet.`
+      `${partnerFirstName} teaches ${learnSummary.join(', ')}, though they have not listed your current teaching skills yet.`
     );
-  } else if (reciprocalFit.length > 0) {
+  } else if (hasReciprocalFit) {
     reasons.push(
-      `${candidate.displayName.split(' ')[0]} wants to learn ${reciprocalFit.join(', ')}; mutual teaching fit is missing.`
+      `${partnerFirstName} wants to learn ${teachSummary.join(', ')}; mutual teaching fit is missing.`
     );
   } else {
     reasons.push('No direct teach/learn skill overlap yet — explore if you want to propose a custom topic.');

@@ -16,6 +16,7 @@ import type {
   UserProfile,
 } from '../types/skillswap';
 import { computeMatchScore, filterProfiles } from '../utils/matching';
+import type { PresenceStatusInfo } from '../utils/presence';
 import { Avatar } from './Avatar';
 
 interface DiscoverViewProps {
@@ -25,6 +26,7 @@ interface DiscoverViewProps {
   onSelectCategory: (cat: SkillCategory) => void;
   bookmarkedIds: string[];
   blockedIds: string[];
+  getPresence: (profileId: string, lastSeenAt?: string) => PresenceStatusInfo;
   onToggleBookmark: (id: string) => void;
   onOpenProfile: (profile: UserProfile) => void;
   onQuickTrade: (profile?: UserProfile) => void;
@@ -46,6 +48,7 @@ export function DiscoverView({
   onSelectCategory,
   bookmarkedIds,
   blockedIds,
+  getPresence,
   onToggleBookmark,
   onOpenProfile,
   onQuickTrade,
@@ -59,6 +62,7 @@ export function DiscoverView({
   onOpenMessages,
   onOpenSchedule,
 }: DiscoverViewProps) {
+  const myPresence = getPresence(activeUser.id, activeUser.lastSeenAt);
   const [searchQuery, setSearchQuery] = useState('');
   const [availableNowOnly, setAvailableNowOnly] = useState(false);
   const [locationFilter, setLocationFilter] = useState<'all' | 'nearby' | 'remote'>('all');
@@ -243,7 +247,8 @@ export function DiscoverView({
               name={activeUser.displayName}
               src={activeUser.photoURL}
               size="sm"
-              availableNow={activeUser.availableNow}
+              presenceState={myPresence.state}
+              presenceLabel={myPresence.label}
             />
           </button>
 
@@ -457,6 +462,7 @@ export function DiscoverView({
               key={candidate.id}
               profile={candidate}
               match={match}
+              presence={getPresence(candidate.id, candidate.lastSeenAt)}
               bookmarked={bookmarkedIds.includes(candidate.id)}
               onToggleBookmark={() => onToggleBookmark(candidate.id)}
               onOpenProfile={() => onOpenProfile(candidate)}
@@ -472,6 +478,7 @@ export function DiscoverView({
 interface ProfileCardProps {
   profile: UserProfile;
   match: MatchExplanation;
+  presence: PresenceStatusInfo;
   bookmarked: boolean;
   onToggleBookmark: () => void;
   onOpenProfile: () => void;
@@ -481,6 +488,7 @@ interface ProfileCardProps {
 function ProfileCard({
   profile,
   match,
+  presence,
   bookmarked,
   onToggleBookmark,
   onOpenProfile,
@@ -489,10 +497,24 @@ function ProfileCard({
   const primaryTeach = profile.teachingSkills[0]?.name ?? 'Open to mentoring';
   const primaryWant = profile.learningSkills[0]?.name ?? 'Open to learning';
 
+  const matchBarColor =
+    match.score >= 70
+      ? 'from-emerald-500 to-teal-400'
+      : match.score >= 35
+      ? 'from-violet-500 to-indigo-400'
+      : 'from-slate-500 to-slate-400';
+
+  const matchBadgeText =
+    match.score >= 70
+      ? 'text-emerald-300'
+      : match.score >= 35
+      ? 'text-violet-300'
+      : 'text-slate-300';
+
   return (
     <article className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#121833] p-4 transition-colors hover:border-violet-500/40">
       <div className="space-y-3.5">
-        {/* Card Header: Avatar + Name + Bookmark */}
+        {/* Card Header: Avatar + Name + Presence + Bookmark */}
         <div className="flex items-start justify-between gap-2">
           <button
             type="button"
@@ -503,17 +525,19 @@ function ProfileCard({
               name={profile.displayName || profile.username || 'Member'}
               src={profile.photoURL}
               size="md"
-              availableNow={profile.availableNow}
+              presenceState={presence.state}
+              presenceLabel={presence.label}
             />
             <div className="min-w-0">
               <h2 className="font-display text-sm font-semibold text-white truncate group-hover:text-violet-300 transition-colors">
                 {profile.displayName || profile.username || 'Member'}
               </h2>
-              <p className="text-xs text-slate-400 truncate tabular-nums">
-                {profile.availableNow ? 'Available now' : profile.availability[0] ?? 'Flexible'}
-                {profile.locationVisibility !== 'hidden' && profile.distanceKm !== undefined
-                  ? ` · ${profile.distanceKm} km`
-                  : ''}
+              <p className="text-xs truncate tabular-nums flex items-center gap-1.5">
+                <span className={`inline-block h-1.5 w-1.5 rounded-full shrink-0 ${presence.dotClass}`} />
+                <span className={presence.textClass}>{presence.label}</span>
+                {profile.locationVisibility !== 'hidden' && profile.distanceKm !== undefined && (
+                  <span className="text-slate-400">· {profile.distanceKm} km</span>
+                )}
               </p>
             </div>
           </button>
@@ -553,19 +577,28 @@ function ProfileCard({
           {profile.bio || 'No bio added yet.'}
         </p>
 
-        {/* Transparent Match Fit Line */}
-        <div className="text-[11px] leading-snug text-slate-300 border-t border-white/[0.06] pt-2.5">
-          {match.matchStrength === 'strong' ? (
-            <span className="text-emerald-300 font-medium">
-              Strong reciprocal match · {match.score}% fit
+        {/* Profile Match Rating Meter */}
+        <div
+          data-testid="profile-match-rating"
+          className="space-y-1.5 border-t border-white/[0.06] pt-2.5"
+        >
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="text-slate-400 font-medium">Profile Match Rating</span>
+            <span className={`font-semibold tabular-nums ${matchBadgeText}`}>
+              {match.score}% ·{' '}
+              {match.matchStrength === 'strong'
+                ? 'Strong Match'
+                : match.matchStrength === 'possible'
+                ? 'Good Fit'
+                : 'Explore'}
             </span>
-          ) : match.matchStrength === 'possible' ? (
-            <span className="text-violet-300 font-medium">
-              Partial match · {match.score}% fit
-            </span>
-          ) : (
-            <span className="text-slate-400">Open browse · ask for custom swap</span>
-          )}
+          </div>
+          <div className="h-1.5 w-full rounded-full bg-white/[0.08] overflow-hidden">
+            <div
+              className={`h-full rounded-full bg-gradient-to-r ${matchBarColor} transition-all`}
+              style={{ width: `${Math.max(6, match.score)}%` }}
+            />
+          </div>
         </div>
       </div>
 

@@ -11,6 +11,7 @@ import type {
 } from '../types/skillswap';
 import { sanitizePhotoUrl } from '../utils/activityHelpers';
 import { computeProfileCompletion } from '../utils/matching';
+import { formatSkillDisplayName, type PresenceStatusInfo } from '../utils/presence';
 import {
   addUniqueLanguage,
   dedupeLanguages,
@@ -20,6 +21,7 @@ import { Avatar } from './Avatar';
 
 interface ProfileEditorViewProps {
   activeUser: UserProfile;
+  presence: PresenceStatusInfo;
   onSave: (profile: UserProfile) => void;
 }
 
@@ -27,7 +29,17 @@ const EDITABLE_CATEGORIES = SKILL_CATEGORIES.filter(
   (c): c is Exclude<SkillCategory, 'All Skills'> => c !== 'All Skills'
 );
 
-export function ProfileEditorView({ activeUser, onSave }: ProfileEditorViewProps) {
+const CATEGORY_HINTS: Record<Exclude<SkillCategory, 'All Skills'>, string> = {
+  Design: 'e.g., UI/UX Figma, Branding, Poster Layout',
+  Guitar: 'e.g., Acoustic Fingerstyle, Chords, Jazz',
+  Spanish: 'e.g., Conversational B2, Grammar, Pronunciation',
+  Coding: 'e.g., React, TypeScript, Python Basics',
+  'Video Editing': 'e.g., DaVinci Resolve, Reels, Color Grading',
+  Mathematics: 'e.g., Linear Algebra, Calculus, Statistics',
+  Excel: 'e.g., Pivot Tables, Dashboards, Formulas',
+};
+
+export function ProfileEditorView({ activeUser, presence, onSave }: ProfileEditorViewProps) {
   const [form, setForm] = useState<UserProfile>(() => ({
     ...activeUser,
     languages: dedupeLanguages(activeUser.languages),
@@ -134,12 +146,19 @@ export function ProfileEditorView({ activeUser, onSave }: ProfileEditorViewProps
   };
 
   const addTeachSkill = () => {
-    const trimmed = newTeachName.trim();
-    if (!trimmed) return;
-    if (form.teachingSkills.some((s) => s.name.toLowerCase() === trimmed.toLowerCase())) return;
+    const cleanSpec = newTeachName.trim();
+    const formattedName = formatSkillDisplayName(newTeachCategory, cleanSpec);
+    if (
+      form.teachingSkills.some(
+        (s) => s.name.toLowerCase() === formattedName.toLowerCase()
+      )
+    ) {
+      return;
+    }
     const item: SkillItem = {
-      name: trimmed,
+      name: formattedName,
       category: newTeachCategory,
+      specialization: cleanSpec || undefined,
       level: newTeachLevel,
     };
     setForm((prev) => ({
@@ -150,12 +169,19 @@ export function ProfileEditorView({ activeUser, onSave }: ProfileEditorViewProps
   };
 
   const addLearnSkill = () => {
-    const trimmed = newLearnName.trim();
-    if (!trimmed) return;
-    if (form.learningSkills.some((s) => s.name.toLowerCase() === trimmed.toLowerCase())) return;
+    const cleanSpec = newLearnName.trim();
+    const formattedName = formatSkillDisplayName(newLearnCategory, cleanSpec);
+    if (
+      form.learningSkills.some(
+        (s) => s.name.toLowerCase() === formattedName.toLowerCase()
+      )
+    ) {
+      return;
+    }
     const item: SkillItem = {
-      name: trimmed,
+      name: formattedName,
       category: newLearnCategory,
+      specialization: cleanSpec || undefined,
       level: newLearnLevel,
     };
     setForm((prev) => ({
@@ -241,8 +267,17 @@ export function ProfileEditorView({ activeUser, onSave }: ProfileEditorViewProps
   return (
     <form onSubmit={handleSubmit} className="space-y-6 max-w-4xl">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-white">Your Skill Profile</h1>
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="font-display text-2xl font-bold text-white">Your Skill Profile</h1>
+            <span
+              data-testid="my-presence-badge"
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium ${presence.badgeClass}`}
+            >
+              <span className={`h-2 w-2 rounded-full ${presence.dotClass}`} />
+              <span>{presence.label}</span>
+            </span>
+          </div>
           <p className="text-sm text-slate-400">
             Keep your teaching and learning skills updated for stronger reciprocal matches.
           </p>
@@ -270,7 +305,8 @@ export function ProfileEditorView({ activeUser, onSave }: ProfileEditorViewProps
               name={form.displayName || form.username || 'Member'}
               src={form.photoURL}
               size="xl"
-              availableNow={form.availableNow}
+              presenceState={presence.state}
+              presenceLabel={presence.label}
             />
             <button
               type="button"
@@ -445,17 +481,27 @@ export function ProfileEditorView({ activeUser, onSave }: ProfileEditorViewProps
 
       {/* Skills I Can Teach & Skills I Want to Learn */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <section className="rounded-2xl border border-white/[0.08] bg-[#121833] p-5 space-y-3">
-          <h2 className="font-display text-base font-semibold text-white">Skills I Can Teach</h2>
+        <section className="rounded-2xl border border-white/[0.08] bg-[#121833] p-5 space-y-3.5">
+          <div className="flex items-center justify-between">
+            <h2 className="font-display text-base font-semibold text-white">Skills I Can Teach</h2>
+            <span className="text-[11px] text-slate-400">{form.teachingSkills.length} added</span>
+          </div>
           <ul className="space-y-2">
             {form.teachingSkills.map((skill) => (
               <li
                 key={skill.name}
-                className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-[#0D132B] px-3 py-2 text-xs"
+                className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-[#0D132B] px-3 py-2 text-xs"
               >
-                <span className="text-white font-medium">
-                  {skill.name} · <span className="text-violet-300">{skill.level}</span>
-                </span>
+                <div className="min-w-0">
+                  <span className="text-violet-300 font-semibold">{skill.category}</span>
+                  {skill.specialization && (
+                    <span className="text-white font-medium"> · {skill.specialization}</span>
+                  )}
+                  {!skill.specialization && skill.name !== skill.category && (
+                    <span className="text-white font-medium"> · {skill.name}</span>
+                  )}
+                  <span className="text-slate-400"> · {skill.level}</span>
+                </div>
                 <button
                   type="button"
                   onClick={() =>
@@ -465,7 +511,7 @@ export function ProfileEditorView({ activeUser, onSave }: ProfileEditorViewProps
                     }))
                   }
                   aria-label={`Remove teaching skill ${skill.name}`}
-                  className="text-slate-400 hover:text-rose-400"
+                  className="text-slate-400 hover:text-rose-400 shrink-0"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
@@ -473,35 +519,68 @@ export function ProfileEditorView({ activeUser, onSave }: ProfileEditorViewProps
             ))}
           </ul>
 
-          <div className="grid grid-cols-1 gap-2 pt-2 border-t border-white/[0.06]">
-            <input
-              type="text"
-              value={newTeachName}
-              onChange={(e) => setNewTeachName(e.target.value)}
-              placeholder="e.g., Skill you can teach"
-              aria-label="New teaching skill name"
-              className="rounded-xl border border-white/10 bg-[#090D1E] px-3 py-2 text-xs text-white placeholder:text-slate-500"
-            />
-            <div className="flex gap-2">
-              <select
+          <div className="space-y-2.5 pt-2.5 border-t border-white/[0.06]">
+            <div>
+              <p className="text-[11px] font-medium text-slate-400 mb-1.5">
+                1. Choose Category
+              </p>
+              <div
+                role="radiogroup"
                 aria-label="Teaching skill category"
-                value={newTeachCategory}
-                onChange={(e) =>
-                  setNewTeachCategory(e.target.value as Exclude<SkillCategory, 'All Skills'>)
-                }
-                className="flex-1 rounded-xl border border-white/10 bg-[#090D1E] px-2.5 py-2 text-xs text-white"
+                className="flex flex-wrap gap-1.5"
               >
-                {EDITABLE_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
+                {EDITABLE_CATEGORIES.map((cat) => {
+                  const selected = newTeachCategory === cat;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      onClick={() => setNewTeachCategory(cat)}
+                      className={`min-h-[30px] rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+                        selected
+                          ? 'border-violet-500/70 bg-violet-600/30 text-white'
+                          : 'border-white/10 bg-[#090D1E] text-slate-300 hover:border-white/25 hover:text-white'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="teach-specialization"
+                className="block text-[11px] font-medium text-slate-400 mb-1"
+              >
+                2. Write Specialization in {newTeachCategory}
+              </label>
+              <input
+                id="teach-specialization"
+                type="text"
+                value={newTeachName}
+                onChange={(e) => setNewTeachName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    addTeachSkill();
+                  }
+                }}
+                placeholder={CATEGORY_HINTS[newTeachCategory]}
+                aria-label="Teaching skill specialization"
+                className="w-full min-h-[38px] rounded-xl border border-white/10 bg-[#090D1E] px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-violet-500 focus:outline-none"
+              />
+            </div>
+
+            <div className="flex gap-2">
               <select
                 aria-label="Teaching proficiency level"
                 value={newTeachLevel}
                 onChange={(e) => setNewTeachLevel(e.target.value as ProficiencyLevel)}
-                className="flex-1 rounded-xl border border-white/10 bg-[#090D1E] px-2.5 py-2 text-xs text-white"
+                className="flex-1 min-h-[38px] rounded-xl border border-white/10 bg-[#090D1E] px-2.5 py-2 text-xs text-white"
               >
                 <option value="Beginner">Beginner</option>
                 <option value="Intermediate">Intermediate</option>
@@ -511,26 +590,36 @@ export function ProfileEditorView({ activeUser, onSave }: ProfileEditorViewProps
                 type="button"
                 onClick={addTeachSkill}
                 aria-label="Add teaching skill"
-                className="flex items-center gap-1 rounded-xl bg-violet-600 px-3 text-xs font-semibold text-white hover:bg-violet-500"
+                className="flex min-h-[38px] items-center gap-1 rounded-xl bg-violet-600 px-4 text-xs font-semibold text-white hover:bg-violet-500"
               >
                 <Plus className="h-3.5 w-3.5" />
-                <span>Add</span>
+                <span>Add {newTeachCategory}</span>
               </button>
             </div>
           </div>
         </section>
 
-        <section className="rounded-2xl border border-white/[0.08] bg-[#121833] p-5 space-y-3">
-          <h2 className="font-display text-base font-semibold text-white">Skills I Want to Learn</h2>
+        <section className="rounded-2xl border border-white/[0.08] bg-[#121833] p-5 space-y-3.5">
+          <div className="flex items-center justify-between">
+            <h2 className="font-display text-base font-semibold text-white">Skills I Want to Learn</h2>
+            <span className="text-[11px] text-slate-400">{form.learningSkills.length} added</span>
+          </div>
           <ul className="space-y-2">
             {form.learningSkills.map((skill) => (
               <li
                 key={skill.name}
-                className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-[#0D132B] px-3 py-2 text-xs"
+                className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-[#0D132B] px-3 py-2 text-xs"
               >
-                <span className="text-white font-medium">
-                  {skill.name} · <span className="text-emerald-300">{skill.level}</span>
-                </span>
+                <div className="min-w-0">
+                  <span className="text-emerald-300 font-semibold">{skill.category}</span>
+                  {skill.specialization && (
+                    <span className="text-white font-medium"> · {skill.specialization}</span>
+                  )}
+                  {!skill.specialization && skill.name !== skill.category && (
+                    <span className="text-white font-medium"> · {skill.name}</span>
+                  )}
+                  <span className="text-slate-400"> · {skill.level}</span>
+                </div>
                 <button
                   type="button"
                   onClick={() =>
@@ -540,7 +629,7 @@ export function ProfileEditorView({ activeUser, onSave }: ProfileEditorViewProps
                     }))
                   }
                   aria-label={`Remove learning skill ${skill.name}`}
-                  className="text-slate-400 hover:text-rose-400"
+                  className="text-slate-400 hover:text-rose-400 shrink-0"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
@@ -548,35 +637,68 @@ export function ProfileEditorView({ activeUser, onSave }: ProfileEditorViewProps
             ))}
           </ul>
 
-          <div className="grid grid-cols-1 gap-2 pt-2 border-t border-white/[0.06]">
-            <input
-              type="text"
-              value={newLearnName}
-              onChange={(e) => setNewLearnName(e.target.value)}
-              placeholder="e.g., Skill you want to learn"
-              aria-label="New learning skill name"
-              className="rounded-xl border border-white/10 bg-[#090D1E] px-3 py-2 text-xs text-white placeholder:text-slate-500"
-            />
-            <div className="flex gap-2">
-              <select
+          <div className="space-y-2.5 pt-2.5 border-t border-white/[0.06]">
+            <div>
+              <p className="text-[11px] font-medium text-slate-400 mb-1.5">
+                1. Choose Category
+              </p>
+              <div
+                role="radiogroup"
                 aria-label="Learning skill category"
-                value={newLearnCategory}
-                onChange={(e) =>
-                  setNewLearnCategory(e.target.value as Exclude<SkillCategory, 'All Skills'>)
-                }
-                className="flex-1 rounded-xl border border-white/10 bg-[#090D1E] px-2.5 py-2 text-xs text-white"
+                className="flex flex-wrap gap-1.5"
               >
-                {EDITABLE_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
+                {EDITABLE_CATEGORIES.map((cat) => {
+                  const selected = newLearnCategory === cat;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      onClick={() => setNewLearnCategory(cat)}
+                      className={`min-h-[30px] rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+                        selected
+                          ? 'border-emerald-500/70 bg-emerald-600/25 text-white'
+                          : 'border-white/10 bg-[#090D1E] text-slate-300 hover:border-white/25 hover:text-white'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="learn-specialization"
+                className="block text-[11px] font-medium text-slate-400 mb-1"
+              >
+                2. Write Specialization in {newLearnCategory}
+              </label>
+              <input
+                id="learn-specialization"
+                type="text"
+                value={newLearnName}
+                onChange={(e) => setNewLearnName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    addLearnSkill();
+                  }
+                }}
+                placeholder={CATEGORY_HINTS[newLearnCategory]}
+                aria-label="Learning skill specialization"
+                className="w-full min-h-[38px] rounded-xl border border-white/10 bg-[#090D1E] px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+
+            <div className="flex gap-2">
               <select
                 aria-label="Current learning level"
                 value={newLearnLevel}
                 onChange={(e) => setNewLearnLevel(e.target.value as ProficiencyLevel)}
-                className="flex-1 rounded-xl border border-white/10 bg-[#090D1E] px-2.5 py-2 text-xs text-white"
+                className="flex-1 min-h-[38px] rounded-xl border border-white/10 bg-[#090D1E] px-2.5 py-2 text-xs text-white"
               >
                 <option value="Beginner">Beginner</option>
                 <option value="Intermediate">Intermediate</option>
@@ -586,10 +708,10 @@ export function ProfileEditorView({ activeUser, onSave }: ProfileEditorViewProps
                 type="button"
                 onClick={addLearnSkill}
                 aria-label="Add learning skill"
-                className="flex items-center gap-1 rounded-xl bg-violet-600 px-3 text-xs font-semibold text-white hover:bg-violet-500"
+                className="flex min-h-[38px] items-center gap-1 rounded-xl bg-violet-600 px-4 text-xs font-semibold text-white hover:bg-violet-500"
               >
                 <Plus className="h-3.5 w-3.5" />
-                <span>Add</span>
+                <span>Add {newLearnCategory}</span>
               </button>
             </div>
           </div>

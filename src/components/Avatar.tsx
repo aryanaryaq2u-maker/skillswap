@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react';
+import type { PresenceState } from '../types/skillswap';
 
 interface AvatarProps {
   name: string;
   src?: string;
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
   availableNow?: boolean;
+  presenceState?: PresenceState;
+  presenceLabel?: string;
 }
 
 const SIZE_CLASSES: Record<NonNullable<AvatarProps['size']>, string> = {
@@ -15,6 +18,12 @@ const SIZE_CLASSES: Record<NonNullable<AvatarProps['size']>, string> = {
   xl: 'h-20 w-20 text-xl',
 };
 
+const PRESENCE_DOT_COLORS: Record<PresenceState, string> = {
+  online: 'bg-emerald-400',
+  recently_seen: 'bg-slate-400',
+  offline: 'bg-rose-500',
+};
+
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return 'U';
@@ -22,7 +31,14 @@ function getInitials(name: string): string {
   return `${parts[0][0] ?? ''}${parts[parts.length - 1][0] ?? ''}`.toUpperCase();
 }
 
-export function Avatar({ name, src, size = 'md', availableNow }: AvatarProps) {
+export function Avatar({
+  name,
+  src,
+  size = 'md',
+  availableNow,
+  presenceState,
+  presenceLabel,
+}: AvatarProps) {
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -30,6 +46,13 @@ export function Avatar({ name, src, size = 'md', availableNow }: AvatarProps) {
   }, [src]);
 
   const showImage = Boolean(src && !failed);
+  const dotColor = presenceState
+    ? PRESENCE_DOT_COLORS[presenceState]
+    : availableNow
+    ? 'bg-emerald-400'
+    : null;
+  const dotTitle =
+    presenceLabel ?? (availableNow ? 'Available for sessions' : undefined);
 
   return (
     <div className="relative shrink-0">
@@ -49,12 +72,14 @@ export function Avatar({ name, src, size = 'md', availableNow }: AvatarProps) {
           {getInitials(name)}
         </div>
       )}
-      {availableNow && (
+      {dotColor && (
         <span
-          title="Available for sessions"
-          className="absolute -bottom-0.5 -right-0.5 block h-3 w-3 rounded-full border-2 border-[#121833] bg-emerald-400"
+          title={dotTitle}
+          aria-label={dotTitle}
+          className={`absolute -bottom-0.5 -right-0.5 block h-3 w-3 rounded-full border-2 border-[#121833] ${dotColor}`}
         />
       )}
     </div>
   );
 }
+

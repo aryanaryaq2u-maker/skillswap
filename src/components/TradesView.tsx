@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { Review, Trade, UserProfile } from '../types/skillswap';
+import type { PresenceStatusInfo } from '../utils/presence';
 import { Avatar } from './Avatar';
 
 interface TradesViewProps {
@@ -17,6 +18,7 @@ interface TradesViewProps {
   profiles: UserProfile[];
   trades: Trade[];
   reviews: Review[];
+  getPresence: (profileId: string, lastSeenAt?: string) => PresenceStatusInfo;
   onUpdateStatus: (
     tradeId: string,
     status: Trade['status'],
@@ -48,6 +50,7 @@ export function TradesView({
   profiles,
   trades,
   reviews,
+  getPresence,
   onUpdateStatus,
   onIncrementProgress,
   onOpenChat,
@@ -123,7 +126,7 @@ export function TradesView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div>
           <h1 className="font-display text-2xl font-bold text-white">My Trades</h1>
           <p className="text-sm text-slate-400">
@@ -134,7 +137,7 @@ export function TradesView({
         <div
           role="tablist"
           aria-label="Trade status tabs"
-          className="inline-flex rounded-xl border border-white/10 bg-[#111734] p-1 gap-1 self-start"
+          className="flex w-full max-w-full sm:w-auto sm:inline-flex rounded-xl border border-white/10 bg-[#111734] p-1 gap-0.5 sm:gap-1"
         >
           {(
             [
@@ -150,13 +153,14 @@ export function TradesView({
               role="tab"
               aria-selected={tab === item.id}
               onClick={() => setTab(item.id)}
-              className={`min-h-[36px] rounded-lg px-3 text-xs font-semibold transition-colors whitespace-nowrap tabular-nums ${
+              className={`flex-auto sm:flex-none min-h-[38px] flex items-center justify-center gap-0.5 sm:gap-1 rounded-lg px-2 sm:px-3 text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap tabular-nums ${
                 tab === item.id
                   ? 'bg-violet-600 text-white'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              {item.label} ({item.count})
+              <span>{item.label}</span>
+              <span className="shrink-0 opacity-85">({item.count})</span>
             </button>
           ))}
         </div>
@@ -190,6 +194,10 @@ export function TradesView({
               (r) => r.tradeId === trade.id && r.reviewerId === activeUser.id
             );
 
+            const partnerPresence = partner
+              ? getPresence(partner.id, partner.lastSeenAt)
+              : undefined;
+
             return (
               <article
                 key={trade.id}
@@ -201,7 +209,8 @@ export function TradesView({
                       name={partner?.displayName ?? partner?.username ?? 'Partner'}
                       src={partner?.photoURL}
                       size="md"
-                      availableNow={partner?.availableNow}
+                      presenceState={partnerPresence?.state}
+                      presenceLabel={partnerPresence?.label}
                     />
                     <div className="space-y-0.5">
                       <div className="flex flex-wrap items-center gap-2">

@@ -18,6 +18,7 @@ import type {
   UserProfile,
 } from '../types/skillswap';
 import { countUnreadForConversation } from '../utils/activityHelpers';
+import type { PresenceStatusInfo } from '../utils/presence';
 import { Avatar } from './Avatar';
 
 interface MessagesViewProps {
@@ -27,6 +28,8 @@ interface MessagesViewProps {
   conversations: Conversation[];
   messages: ChatMessage[];
   initialTradeId?: string | null;
+  getPresence: (profileId: string, lastSeenAt?: string) => PresenceStatusInfo;
+  onBack?: () => void;
   onSendMessage: (conversationId: string, text: string) => void;
   onMarkConversationRead: (conversationId: string) => void;
   onProposeSession: (payload: {
@@ -66,6 +69,8 @@ export function MessagesView({
   conversations,
   messages,
   initialTradeId,
+  getPresence,
+  onBack,
   onSendMessage,
   onMarkConversationRead,
   onProposeSession,
@@ -214,44 +219,92 @@ export function MessagesView({
     setSessionNotes('');
   };
 
+  const activePartnerPresence = activePartner
+    ? getPresence(activePartner.id, activePartner.lastSeenAt)
+    : getPresence('');
+
   if (userConversations.length === 0) {
     return (
-      <div className="space-y-4">
-        <h1 className="font-display text-2xl font-bold text-white">Messages</h1>
-        <div className="rounded-2xl border border-white/[0.08] bg-[#121833] p-10 text-center space-y-3">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-violet-600/20 text-violet-300">
-            <MessageSquare className="h-5 w-5" />
+      <div
+        data-testid="messages-fullscreen-shell"
+        className="fixed inset-0 z-40 flex flex-col bg-[#090D1E] md:static md:inset-auto md:z-auto md:bg-transparent md:space-y-4"
+      >
+        <div className="flex items-center gap-3 border-b border-white/[0.08] bg-[#0B1024] px-4 py-3 md:border-b-0 md:bg-transparent md:px-0 md:py-0">
+          {onBack && (
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label="Back"
+              data-testid="chat-back-btn"
+              className="md:hidden flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-slate-100 hover:bg-white/[0.08]"
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </button>
+          )}
+          <h1 className="font-display text-xl md:text-2xl font-bold text-white">Messages</h1>
+        </div>
+        <div className="flex-1 flex items-center justify-center p-4 md:block md:p-0">
+          <div className="w-full rounded-2xl border border-white/[0.08] bg-[#121833] p-8 md:p-10 text-center space-y-3">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-violet-600/20 text-violet-300">
+              <MessageSquare className="h-5 w-5" />
+            </div>
+            <p className="font-display text-base font-semibold text-white">
+              No conversations yet
+            </p>
+            <p className="text-sm text-slate-400 max-w-md mx-auto">
+              Chat unlocks automatically whenever you send or receive a skill exchange request.
+            </p>
+            {onBack && (
+              <button
+                type="button"
+                onClick={onBack}
+                className="md:hidden inline-flex min-h-[40px] items-center gap-2 rounded-full bg-violet-600 px-5 text-xs font-semibold text-white hover:bg-violet-500"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                Back to App
+              </button>
+            )}
           </div>
-          <p className="font-display text-base font-semibold text-white">
-            No conversations yet
-          </p>
-          <p className="text-sm text-slate-400 max-w-md mx-auto">
-            Chat unlocks automatically whenever you send or receive a skill exchange request.
-          </p>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="space-y-3 lg:space-y-4">
+    <div
+      data-testid="messages-fullscreen-shell"
+      className="fixed inset-0 z-40 flex flex-col bg-[#090D1E] md:static md:inset-auto md:z-auto md:bg-transparent md:space-y-4"
+    >
       <div
-        className={`items-center justify-between ${
+        className={`items-center justify-between border-b border-white/[0.08] bg-[#0B1024] px-4 py-3 md:border-b-0 md:bg-transparent md:px-0 md:py-0 ${
           mobileShowThread ? 'hidden lg:flex' : 'flex'
         }`}
       >
-        <h1 className="font-display text-2xl font-bold text-white">Messages</h1>
+        <div className="flex items-center gap-3 min-w-0">
+          {onBack && (
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label="Back"
+              data-testid="chat-back-btn"
+              className="md:hidden flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-slate-100 hover:bg-white/[0.08]"
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </button>
+          )}
+          <h1 className="font-display text-xl md:text-2xl font-bold text-white">Messages</h1>
+        </div>
         <span className="text-xs text-slate-400 tabular-nums">
           {userConversations.length}{' '}
           {userConversations.length === 1 ? 'conversation' : 'conversations'}
         </span>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 h-[calc(100dvh-10.25rem)] lg:h-[calc(100dvh-7.5rem)] min-h-[480px]">
+      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 md:gap-4 md:h-[calc(100dvh-7.5rem)] md:min-h-[480px]">
         {/* Conversation List */}
         <section
           aria-label="Conversations"
-          className={`lg:col-span-4 flex flex-col rounded-2xl border border-white/[0.08] bg-[#121833] overflow-hidden ${
+          className={`h-full min-h-0 lg:col-span-4 flex flex-col bg-[#090D1E] md:rounded-2xl md:border md:border-white/[0.08] md:bg-[#121833] overflow-hidden ${
             mobileShowThread ? 'hidden lg:flex' : 'flex'
           }`}
         >
@@ -288,6 +341,9 @@ export function MessagesView({
               filteredConversations.map((conv) => {
                 const partnerId = conv.participantIds.find((id) => id !== activeUser.id);
                 const partner = profiles.find((p) => p.id === partnerId);
+                const partnerPresence = partner
+                  ? getPresence(partner.id, partner.lastSeenAt)
+                  : getPresence(partnerId ?? '');
                 const trade = trades.find((t) => t.id === conv.tradeId);
                 const isSelected = activeConv?.id === conv.id;
                 const unreadCount = countUnreadForConversation(
@@ -313,7 +369,8 @@ export function MessagesView({
                       name={partner?.displayName ?? partner?.username ?? 'Partner'}
                       src={partner?.photoURL}
                       size="sm"
-                      availableNow={partner?.availableNow}
+                      presenceState={partnerPresence.state}
+                      presenceLabel={partnerPresence.label}
                     />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
@@ -360,7 +417,7 @@ export function MessagesView({
         {/* Active Thread */}
         <section
           aria-label="Active chat thread"
-          className={`lg:col-span-8 flex flex-col rounded-2xl border border-white/[0.08] bg-[#121833] overflow-hidden ${
+          className={`h-full min-h-0 lg:col-span-8 flex flex-col bg-[#090D1E] md:rounded-2xl md:border md:border-white/[0.08] md:bg-[#121833] overflow-hidden ${
             mobileShowThread ? 'flex' : 'hidden lg:flex'
           }`}
         >
@@ -373,6 +430,7 @@ export function MessagesView({
                     type="button"
                     onClick={() => setMobileShowThread(false)}
                     aria-label="Back to conversations"
+                    data-testid="thread-back-btn"
                     className="lg:hidden flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.03] text-slate-200 hover:bg-white/[0.08]"
                   >
                     <ArrowLeft className="h-4 w-4" />
@@ -381,13 +439,23 @@ export function MessagesView({
                     name={activePartner?.displayName ?? activePartner?.username ?? 'Partner'}
                     src={activePartner?.photoURL}
                     size="sm"
-                    availableNow={activePartner?.availableNow}
+                    presenceState={activePartnerPresence.state}
+                    presenceLabel={activePartnerPresence.label}
                   />
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <p className="text-sm font-semibold text-white truncate">
                         {activePartner?.displayName ?? activePartner?.username ?? 'Partner'}
                       </p>
+                      <span
+                        className={`inline-flex items-center gap-1 text-[10px] font-medium ${activePartnerPresence.textClass}`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`h-1.5 w-1.5 rounded-full ${activePartnerPresence.dotClass}`}
+                        />
+                        {activePartnerPresence.shortLabel}
+                      </span>
                       <span className="hidden sm:inline-block rounded-md bg-white/[0.06] px-1.5 py-0.5 text-[10px] capitalize text-slate-300">
                         {activeTrade.status}
                       </span>

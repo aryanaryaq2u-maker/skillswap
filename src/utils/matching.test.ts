@@ -131,3 +131,29 @@ test('validateAiMatchJson and validateRoadmapJson safely fall back on invalid in
   assert.equal(safeRoadmap.source, 'fallback');
   assert.equal(safeRoadmap.milestones.length, 4);
 });
+
+test('computeMatchScore credits category-level fit when specializations differ', () => {
+  const userA: UserProfile = {
+    ...john,
+    teachingSkills: [
+      { name: 'Design: Figma UI', category: 'Design', specialization: 'Figma UI', level: 'Advanced' },
+    ],
+    learningSkills: [
+      { name: 'Guitar: Acoustic Fingerstyle', category: 'Guitar', specialization: 'Acoustic Fingerstyle', level: 'Beginner' },
+    ],
+  };
+  const userB: UserProfile = {
+    ...jane,
+    teachingSkills: [
+      { name: 'Guitar: Classical Chords', category: 'Guitar', specialization: 'Classical Chords', level: 'Advanced' },
+    ],
+    learningSkills: [
+      { name: 'Design: Brand Identity', category: 'Design', specialization: 'Brand Identity', level: 'Beginner' },
+    ],
+  };
+
+  const match = computeMatchScore(userA, userB);
+  assert.equal(match.matchStrength, 'strong');
+  assert.ok(match.score >= 60);
+});
+

@@ -11,6 +11,7 @@ import {
   UserCircle,
 } from 'lucide-react';
 import type { AppView, SkillCategory, UserProfile } from '../types/skillswap';
+import type { PresenceStatusInfo } from '../utils/presence';
 import { Avatar } from './Avatar';
 
 interface SidebarProps {
@@ -22,6 +23,7 @@ interface SidebarProps {
   pendingTradesCount: number;
   unreadMessagesCount: number;
   activeUser: UserProfile;
+  presence: PresenceStatusInfo;
   onLogout: () => void;
 }
 
@@ -46,6 +48,7 @@ export function Sidebar({
   pendingTradesCount,
   unreadMessagesCount,
   activeUser,
+  presence,
   onLogout,
 }: SidebarProps) {
   const categories = Object.keys(categoryCounts) as SkillCategory[];
@@ -156,12 +159,14 @@ export function Sidebar({
               name={displayLabel}
               src={activeUser.photoURL}
               size="xs"
-              availableNow={activeUser.availableNow}
+              presenceState={presence.state}
+              presenceLabel={presence.label}
             />
             <div className="min-w-0 flex-1">
               <p className="text-xs font-semibold text-white truncate">{displayLabel}</p>
               <p className="text-[11px] text-slate-400 truncate">
-                @{activeUser.username} · {activeUser.profileComplete}%
+                @{activeUser.username} ·{' '}
+                <span className={presence.textClass}>{presence.shortLabel}</span>
               </p>
             </div>
           </button>

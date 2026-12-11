@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import type { ActivityNotification, AppView, UserProfile } from '../types/skillswap';
+import type { PresenceStatusInfo } from '../utils/presence';
 import { Avatar } from './Avatar';
 
 interface MobileNavProps {
@@ -28,6 +29,7 @@ interface MobileNavProps {
   onMarkNotificationRead: (id: string) => void;
   onMarkAllNotificationsRead: () => void;
   activeUser: UserProfile;
+  presence: PresenceStatusInfo;
   onLogout: () => void;
 }
 
@@ -54,12 +56,14 @@ export function MobileNav({
   onMarkNotificationRead,
   onMarkAllNotificationsRead,
   activeUser,
+  presence,
   onLogout,
 }: MobileNavProps) {
   const [moreOpen, setMoreOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const displayLabel = activeUser.displayName || activeUser.username || 'Member';
   const totalBellBadge = unreadNotificationsCount || pendingTradesCount;
+  const hideChromeForChat = activeView === 'messages';
 
   const navigate = (view: AppView) => {
     onSelectView(view);
@@ -69,190 +73,185 @@ export function MobileNav({
 
   return (
     <>
-      {/* Mobile Top Bar (56px height) */}
-      <header className="md:hidden sticky top-0 z-30 grid h-14 grid-cols-3 items-center border-b border-white/[0.08] bg-[#090D1E]/95 px-4 backdrop-blur-md">
-        <button
-          type="button"
-          onClick={() => navigate('discover')}
-          className="flex items-center gap-2 min-h-[44px] justify-self-start"
-        >
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-violet-600 to-indigo-600">
-            <ArrowLeftRight className="h-3.5 w-3.5 text-white" />
-          </div>
-          <span className="font-display text-sm font-bold text-white">SkillSwap</span>
-        </button>
-
-        <span className="font-display text-sm font-semibold text-slate-200 truncate text-center">
-          {VIEW_TITLES[activeView]}
-        </span>
-
-        <div className="flex items-center justify-end justify-self-end gap-1">
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setNotifOpen((prev) => !prev)}
-              aria-label="Mobile notifications"
-              className="relative flex min-h-[44px] min-w-[40px] items-center justify-center text-slate-300 hover:text-white"
-            >
-              <Bell className="h-4 w-4" />
-              {totalBellBadge > 0 && (
-                <span className="absolute right-1.5 top-2 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-violet-600 px-1 text-[9px] font-bold text-white tabular-nums">
-                  {totalBellBadge}
-                </span>
-              )}
-            </button>
-
-            {notifOpen && (
-              <div className="absolute right-0 mt-1 w-72 rounded-2xl border border-white/10 bg-[#131A35] p-3 shadow-2xl z-50 space-y-2">
-                <div className="flex items-center justify-between px-1">
-                  <p className="text-xs font-semibold text-white">Notifications</p>
-                  {notifications.some((n) => !n.read) && (
-                    <button
-                      type="button"
-                      onClick={onMarkAllNotificationsRead}
-                      className="text-[11px] font-medium text-violet-300"
-                    >
-                      Mark all read
-                    </button>
-                  )}
-                </div>
-                {notifications.length === 0 ? (
-                  <p className="px-1 py-2 text-xs text-slate-400">
-                    All caught up on exchanges and messages.
-                  </p>
-                ) : (
-                  <div className="max-h-60 overflow-y-auto space-y-1.5">
-                    {notifications.slice(0, 8).map((n) => (
-                      <button
-                        key={n.id}
-                        type="button"
-                        onClick={() => {
-                          onMarkNotificationRead(n.id);
-                          setNotifOpen(false);
-                          if (n.type === 'message') navigate('messages');
-                          else if (n.type.startsWith('session_')) navigate('schedule');
-                          else navigate('trades');
-                        }}
-                        className={`w-full rounded-xl border p-2 text-left ${
-                          n.read
-                            ? 'border-white/[0.05] bg-white/[0.02] text-slate-400'
-                            : 'border-violet-500/30 bg-violet-600/15 text-slate-100'
-                        }`}
-                      >
-                        <p className="text-xs font-semibold text-white truncate">{n.title}</p>
-                        {n.body && (
-                          <p className="mt-0.5 text-[11px] text-slate-300 line-clamp-2">{n.body}</p>
-                        )}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              setNotifOpen(false);
-              setMoreOpen(true);
-            }}
-            aria-label="Open account and menu drawer"
-            className="flex min-h-[44px] min-w-[40px] items-center justify-end"
-          >
-            <Avatar
-              name={displayLabel}
-              src={activeUser.photoURL}
-              size="xs"
-              availableNow={activeUser.availableNow}
-            />
-          </button>
-        </div>
-      </header>
-
-      {/* Social-Media-Style Fixed Bottom Navigation Bar (64px height) */}
-      <nav
-        aria-label="Mobile bottom navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-white/[0.1] bg-[#0B1024]/95 backdrop-blur-md pb-safe"
-      >
-        <div className="grid h-16 grid-cols-5 items-center px-1">
+      {/* Mobile Top Bar (hidden when full-screen Instagram-style Chat is open) */}
+      {!hideChromeForChat && (
+        <header className="md:hidden sticky top-0 z-30 grid h-14 grid-cols-3 items-center border-b border-white/[0.08] bg-[#090D1E]/95 px-4 backdrop-blur-md">
           <button
             type="button"
             onClick={() => navigate('discover')}
-            className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 transition-colors ${
-              activeView === 'discover' ? 'text-violet-400' : 'text-slate-400'
-            }`}
+            className="flex items-center gap-2 min-h-[44px] justify-self-start"
           >
-            <Compass className="h-5 w-5" />
-            <span className="text-[10px] font-medium tracking-tight">Discover</span>
+            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-violet-600 to-indigo-600">
+              <ArrowLeftRight className="h-3.5 w-3.5 text-white" />
+            </div>
+            <span className="font-display text-sm font-bold text-white">SkillSwap</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => navigate('trades')}
-            className={`relative flex min-h-[44px] flex-col items-center justify-center gap-0.5 transition-colors ${
-              activeView === 'trades' ? 'text-violet-400' : 'text-slate-400'
-            }`}
-          >
+          <span className="font-display text-sm font-semibold text-slate-200 truncate text-center">
+            {VIEW_TITLES[activeView]}
+          </span>
+
+          <div className="flex items-center justify-end justify-self-end">
             <div className="relative">
-              <ArrowLeftRight className="h-5 w-5" />
-              {pendingTradesCount > 0 && (
-                <span className="absolute -right-2 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-violet-600 px-1 text-[10px] font-bold text-white tabular-nums">
-                  {pendingTradesCount}
-                </span>
+              <button
+                type="button"
+                onClick={() => setNotifOpen((prev) => !prev)}
+                aria-label="Mobile notifications"
+                className="relative flex h-11 w-11 items-center justify-center rounded-full border border-white/10 bg-[#121833] text-slate-200 hover:border-violet-400/50 hover:text-white transition-colors"
+              >
+                <Bell className="h-5 w-5" />
+                {totalBellBadge > 0 && (
+                  <span className="absolute -right-0.5 -top-0.5 flex h-5 min-w-[20px] items-center justify-center rounded-full bg-violet-600 px-1 text-[10px] font-bold text-white tabular-nums">
+                    {totalBellBadge}
+                  </span>
+                )}
+              </button>
+
+              {notifOpen && (
+                <div className="absolute right-0 mt-1.5 w-72 rounded-2xl border border-white/10 bg-[#131A35] p-3 shadow-2xl z-50 space-y-2">
+                  <div className="flex items-center justify-between px-1">
+                    <p className="text-xs font-semibold text-white">Notifications</p>
+                    {notifications.some((n) => !n.read) && (
+                      <button
+                        type="button"
+                        onClick={onMarkAllNotificationsRead}
+                        className="text-[11px] font-medium text-violet-300"
+                      >
+                        Mark all read
+                      </button>
+                    )}
+                  </div>
+                  {notifications.length === 0 ? (
+                    <p className="px-1 py-2 text-xs text-slate-400">
+                      All caught up on exchanges and messages.
+                    </p>
+                  ) : (
+                    <div className="max-h-60 overflow-y-auto space-y-1.5">
+                      {notifications.slice(0, 8).map((n) => (
+                        <button
+                          key={n.id}
+                          type="button"
+                          onClick={() => {
+                            onMarkNotificationRead(n.id);
+                            setNotifOpen(false);
+                            if (n.type === 'message') navigate('messages');
+                            else if (n.type.startsWith('session_')) navigate('schedule');
+                            else navigate('trades');
+                          }}
+                          className={`w-full rounded-xl border p-2 text-left ${
+                            n.read
+                              ? 'border-white/[0.05] bg-white/[0.02] text-slate-400'
+                              : 'border-violet-500/30 bg-violet-600/15 text-slate-100'
+                          }`}
+                        >
+                          <p className="text-xs font-semibold text-white truncate">{n.title}</p>
+                          {n.body && (
+                            <p className="mt-0.5 text-[11px] text-slate-300 line-clamp-2">{n.body}</p>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               )}
             </div>
-            <span className="text-[10px] font-medium tracking-tight">Trades</span>
-          </button>
+          </div>
+        </header>
+      )}
 
-          {/* Center Social Create / Trade+ Button */}
-          <div className="flex items-center justify-center">
+      {/* Social-Media-Style Fixed Bottom Navigation Bar (hidden when full-screen Chat is open) */}
+      {!hideChromeForChat && (
+        <nav
+          aria-label="Mobile bottom navigation"
+          className="md:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-white/[0.1] bg-[#0B1024]/95 backdrop-blur-md pb-safe"
+        >
+          <div className="grid h-16 grid-cols-5 items-center px-1">
             <button
               type="button"
-              onClick={onOpenQuickTrade}
-              aria-label="Trade a skill"
-              className="flex h-11 w-12 items-center justify-center rounded-2xl bg-gradient-to-r from-violet-600 to-indigo-600 text-white shadow-md shadow-violet-950/60 active:scale-95 transition-transform"
+              onClick={() => navigate('discover')}
+              className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 transition-colors ${
+                activeView === 'discover' ? 'text-violet-400' : 'text-slate-400'
+              }`}
             >
-              <Plus className="h-5 w-5" />
+              <Compass className="h-5 w-5" />
+              <span className="text-[10px] font-medium tracking-tight">Discover</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigate('trades')}
+              className={`relative flex min-h-[44px] flex-col items-center justify-center gap-0.5 transition-colors ${
+                activeView === 'trades' ? 'text-violet-400' : 'text-slate-400'
+              }`}
+            >
+              <div className="relative">
+                <ArrowLeftRight className="h-5 w-5" />
+                {pendingTradesCount > 0 && (
+                  <span className="absolute -right-2 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-violet-600 px-1 text-[10px] font-bold text-white tabular-nums">
+                    {pendingTradesCount}
+                  </span>
+                )}
+              </div>
+              <span className="text-[10px] font-medium tracking-tight">Trades</span>
+            </button>
+
+            {/* Center Social Create / Trade+ Button */}
+            <div className="flex items-center justify-center">
+              <button
+                type="button"
+                onClick={onOpenQuickTrade}
+                aria-label="Trade a skill"
+                className="flex h-11 w-12 items-center justify-center rounded-2xl bg-gradient-to-r from-violet-600 to-indigo-600 text-white shadow-md shadow-violet-950/60 active:scale-95 transition-transform"
+              >
+                <Plus className="h-5 w-5" />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => navigate('messages')}
+              className="relative flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-slate-400 transition-colors"
+            >
+              <div className="relative">
+                <MessageSquare className="h-5 w-5" />
+                {unreadMessagesCount > 0 && (
+                  <span className="absolute -right-2 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-violet-600 px-1 text-[10px] font-bold text-white tabular-nums">
+                    {unreadMessagesCount}
+                  </span>
+                )}
+              </div>
+              <span className="text-[10px] font-medium tracking-tight">Chat</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setNotifOpen(false);
+                setMoreOpen(true);
+              }}
+              aria-label="Profile"
+              className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 transition-colors ${
+                ['schedule', 'roadmap', 'bookmarks', 'challenges', 'profile', 'settings'].includes(
+                  activeView
+                )
+                  ? 'text-violet-400'
+                  : 'text-slate-400'
+              }`}
+            >
+              <Avatar
+                name={displayLabel}
+                src={activeUser.photoURL}
+                size="xs"
+                presenceState={presence.state}
+                presenceLabel={presence.label}
+              />
+              <span className="text-[10px] font-medium tracking-tight">Profile</span>
             </button>
           </div>
+        </nav>
+      )}
 
-          <button
-            type="button"
-            onClick={() => navigate('messages')}
-            className={`relative flex min-h-[44px] flex-col items-center justify-center gap-0.5 transition-colors ${
-              activeView === 'messages' ? 'text-violet-400' : 'text-slate-400'
-            }`}
-          >
-            <div className="relative">
-              <MessageSquare className="h-5 w-5" />
-              {unreadMessagesCount > 0 && (
-                <span className="absolute -right-2 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-violet-600 px-1 text-[10px] font-bold text-white tabular-nums">
-                  {unreadMessagesCount}
-                </span>
-              )}
-            </div>
-            <span className="text-[10px] font-medium tracking-tight">Chat</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setMoreOpen(true)}
-            className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 transition-colors ${
-              ['schedule', 'roadmap', 'bookmarks', 'challenges', 'profile', 'settings'].includes(
-                activeView
-              )
-                ? 'text-violet-400'
-                : 'text-slate-400'
-            }`}
-          >
-            <UserCircle className="h-5 w-5" />
-            <span className="text-[10px] font-medium tracking-tight">Menu</span>
-          </button>
-        </div>
-      </nav>
-
-      {/* Mobile Bottom Sheet Menu for Secondary Tabs & Account */}
+      {/* Mobile Bottom Sheet Menu for Profile & Secondary Tabs */}
       {moreOpen && (
         <div
           className="md:hidden fixed inset-0 z-50 flex items-end bg-black/60 backdrop-blur-sm"
@@ -268,7 +267,8 @@ export function MobileNav({
                   name={displayLabel}
                   src={activeUser.photoURL}
                   size="sm"
-                  availableNow={activeUser.availableNow}
+                  presenceState={presence.state}
+                  presenceLabel={presence.label}
                 />
                 <div>
                   <p className="text-sm font-semibold text-white">{displayLabel}</p>

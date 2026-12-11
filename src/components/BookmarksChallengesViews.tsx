@@ -5,11 +5,15 @@ import type {
   CommunityChallenge,
   UserProfile,
 } from '../types/skillswap';
+import { computeMatchScore } from '../utils/matching';
+import type { PresenceStatusInfo } from '../utils/presence';
 import { Avatar } from './Avatar';
 
 interface BookmarksViewProps {
+  activeUser: UserProfile;
   profiles: UserProfile[];
   bookmarkedIds: string[];
+  getPresence: (profileId: string, lastSeenAt?: string) => PresenceStatusInfo;
   onToggleBookmark: (id: string) => void;
   onOpenProfile: (profile: UserProfile) => void;
   onQuickTrade: (profile: UserProfile) => void;
@@ -17,8 +21,10 @@ interface BookmarksViewProps {
 }
 
 export function BookmarksView({
+  activeUser,
   profiles,
   bookmarkedIds,
+  getPresence,
   onToggleBookmark,
   onOpenProfile,
   onQuickTrade,
@@ -54,53 +60,71 @@ export function BookmarksView({
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {saved.map((p) => (
-            <article
-              key={p.id}
-              className="rounded-2xl border border-white/[0.08] bg-[#121833] p-4 space-y-3"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <Avatar name={p.displayName || p.username || 'Partner'} src={p.photoURL} size="md" />
-                  <div className="min-w-0">
-                    <h2 className="font-display text-sm font-semibold text-white truncate">
-                      {p.displayName || p.username || 'Partner'}
-                    </h2>
-                    <p className="text-xs text-violet-300 truncate">
-                      Teaches {p.teachingSkills.map((s) => s.name).join(', ') || 'General skills'}
-                    </p>
+          {saved.map((p) => {
+            const presence = getPresence(p.id, p.lastSeenAt);
+            const match = computeMatchScore(activeUser, p);
+            return (
+              <article
+                key={p.id}
+                className="rounded-2xl border border-white/[0.08] bg-[#121833] p-4 space-y-3"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <Avatar
+                      name={p.displayName || p.username || 'Partner'}
+                      src={p.photoURL}
+                      size="md"
+                      presenceState={presence.state}
+                      presenceLabel={presence.label}
+                    />
+                    <div className="min-w-0">
+                      <h2 className="font-display text-sm font-semibold text-white truncate">
+                        {p.displayName || p.username || 'Partner'}
+                      </h2>
+                      <p className="text-xs text-violet-300 truncate">
+                        Teaches {p.teachingSkills.map((s) => s.name).join(', ') || 'General skills'}
+                      </p>
+                      <p className={`text-[11px] font-medium ${presence.textClass}`}>
+                        {presence.label}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-col items-end gap-1 shrink-0">
+                    <span className="text-[11px] font-bold text-violet-300 tabular-nums">
+                      {match.score}% match
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onToggleBookmark(p.id)}
+                      aria-label={`Remove ${p.displayName || p.username || 'Partner'} from bookmarks`}
+                      className="text-xs text-slate-400 hover:text-rose-300"
+                    >
+                      Remove
+                    </button>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onToggleBookmark(p.id)}
-                  aria-label={`Remove ${p.displayName || p.username || 'Partner'} from bookmarks`}
-                  className="text-xs text-slate-400 hover:text-rose-300"
-                >
-                  Remove
-                </button>
-              </div>
-              <p className="text-xs text-slate-400 line-clamp-2">
-                {p.bio || 'No bio added yet.'}
-              </p>
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/[0.06]">
-                <button
-                  type="button"
-                  onClick={() => onOpenProfile(p)}
-                  className="min-h-[34px] rounded-lg px-3 text-xs font-medium text-slate-300 hover:bg-white/[0.06]"
-                >
-                  View Profile
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onQuickTrade(p)}
-                  className="min-h-[34px] rounded-lg bg-violet-600 px-3.5 text-xs font-semibold text-white hover:bg-violet-500"
-                >
-                  Request Trade
-                </button>
-              </div>
-            </article>
-          ))}
+                <p className="text-xs text-slate-400 line-clamp-2">
+                  {p.bio || 'No bio added yet.'}
+                </p>
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/[0.06]">
+                  <button
+                    type="button"
+                    onClick={() => onOpenProfile(p)}
+                    className="min-h-[34px] rounded-lg px-3 text-xs font-medium text-slate-300 hover:bg-white/[0.06]"
+                  >
+                    View Profile
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onQuickTrade(p)}
+                    className="min-h-[34px] rounded-lg bg-violet-600 px-3.5 text-xs font-semibold text-white hover:bg-violet-500"
+                  >
+                    Request Trade
+                  </button>
+                </div>
+              </article>
+            );
+          })}
         </div>
       )}
     </div>

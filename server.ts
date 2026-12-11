@@ -71,11 +71,22 @@ const localStore: LocalWorkspaceStore = {
 };
 
 const wsClientsByUser = new Map<string, Set<WebSocket>>();
+const lastSeenByUser = new Map<string, string>();
 
 function registerWsClient(userId: string, ws: WebSocket) {
   const existing = wsClientsByUser.get(userId) ?? new Set<WebSocket>();
+  const wasOffline = existing.size === 0;
   existing.add(ws);
   wsClientsByUser.set(userId, existing);
+  const now = new Date().toISOString();
+  lastSeenByUser.set(userId, now);
+  const localProf = localStore.profilesById.get(userId);
+  if (localProf) {
+    localStore.profilesById.set(userId, { ...localProf, lastSeenAt: now });
+  }
+  if (wasOffline) {
+    broadcastWsEvent('presence:update', { userId, isOnline: true, lastSeenAt: now }, 'all', userId);
+  }
 }
 
 function unregisterWsClient(userId: string, ws: WebSocket) {
@@ -84,6 +95,13 @@ function unregisterWsClient(userId: string, ws: WebSocket) {
   existing.delete(ws);
   if (existing.size === 0) {
     wsClientsByUser.delete(userId);
+    const now = new Date().toISOString();
+    lastSeenByUser.set(userId, now);
+    const localProf = localStore.profilesById.get(userId);
+    if (localProf) {
+      localStore.profilesById.set(userId, { ...localProf, lastSeenAt: now });
+    }
+    broadcastWsEvent('presence:update', { userId, isOnline: false, lastSeenAt: now }, 'all', userId);
   }
 }
 
@@ -314,6 +332,10 @@ function mapDbProfileToClient(row: Record<string, unknown>): Record<string, unkn
     completedSwaps: Number(row.completed_swaps ?? row.completedSwaps ?? 0),
     profileComplete: Number(row.profile_complete ?? row.profileComplete ?? 25),
     isDemo: false,
+    lastSeenAt:
+      row.last_seen_at || row.lastSeenAt
+        ? String(row.last_seen_at ?? row.lastSeenAt)
+        : lastSeenByUser.get(String(row.id)),
     createdAt: String(row.created_at ?? row.createdAt ?? new Date().toISOString()),
   };
 }
@@ -741,6 +763,12 @@ async function startServer() {
 
   app.post('/api/auth/logout', requireAuth, async (req: AuthenticatedRequest, res) => {
     res.setHeader('Cache-Control', 'no-store');
+    const uid = req.authSession?.profileId;
+    if (uid) {
+      const now = new Date().toISOString();
+      lastSeenByUser.set(uid, now);
+      broadcastWsEvent('presence:update', { userId: uid, isOnline: false, lastSeenAt: now }, 'all', uid);
+    }
     if (req.authSession?.mode === 'supabase' && req.authSession.sbToken) {
       await callSupabaseRpc('skillswap_logout_user', {
         p_session_token: req.authSession.sbToken,
@@ -1352,6 +1380,15 @@ Use realistic steps, no paid-resource requirement, and keep the plan aligned to 
     wss.handleUpgrade(req, socket, head, (ws) => {
       registerWsClient(verified.profileId, ws);
       ws.send(JSON.stringify({ type: 'ws:connected', payload: { userId: verified.profileId } }));
+      ws.send(
+        JSON.stringify({
+          type: 'presence:snapshot',
+          payload: {
+            onlineUserIds: Array.from(wsClientsByUser.keys()),
+            lastSeenByUser: Object.fromEntries(lastSeenByUser.entries()),
+          },
+        })
+      );
 
       const heartbeat = setInterval(() => {
         if (ws.readyState === WebSocket.OPEN) {
