@@ -1,5 +1,6 @@
-import { LogOut, Shield, UserCheck } from 'lucide-react';
+import { LogOut, Monitor, Moon, Shield, Sun, UserCheck } from 'lucide-react';
 import type { SafetyReport, UserProfile } from '../types/skillswap';
+import type { ResolvedTheme, ThemePreference } from '../utils/theme';
 
 interface SettingsViewProps {
   activeUser: UserProfile;
@@ -16,6 +17,9 @@ interface SettingsViewProps {
     sessionReminders: boolean;
     messages: boolean;
   }) => void;
+  themePreference: ThemePreference;
+  resolvedTheme: ResolvedTheme;
+  onSelectThemePreference: (pref: ThemePreference) => void;
   onUnblockUser: (id: string) => void;
   onLogout: () => void;
 }
@@ -27,6 +31,9 @@ export function SettingsView({
   reports,
   notificationPrefs,
   onUpdatePrefs,
+  themePreference,
+  resolvedTheme,
+  onSelectThemePreference,
   onUnblockUser,
   onLogout,
 }: SettingsViewProps) {
@@ -66,6 +73,51 @@ export function SettingsView({
             <LogOut className="h-3.5 w-3.5" />
             <span>Sign out</span>
           </button>
+        </div>
+      </section>
+
+      {/* Appearance / Theme */}
+      <section className="rounded-2xl border border-white/[0.08] bg-[#121833] p-5 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 className="font-display text-base font-semibold text-white">Appearance</h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Defaults to your device system theme (currently {resolvedTheme}).
+            </p>
+          </div>
+        </div>
+        <div
+          role="radiogroup"
+          aria-label="Theme preference"
+          className="grid grid-cols-3 gap-2"
+        >
+          {(
+            [
+              { id: 'system', label: 'System', icon: Monitor },
+              { id: 'light', label: 'Light', icon: Sun },
+              { id: 'dark', label: 'Dark', icon: Moon },
+            ] as const
+          ).map((opt) => {
+            const Icon = opt.icon;
+            const selected = themePreference === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                onClick={() => onSelectThemePreference(opt.id)}
+                className={`flex min-h-[42px] items-center justify-center gap-2 rounded-xl border text-xs font-semibold transition-colors ${
+                  selected
+                    ? 'border-violet-500/70 bg-violet-600 text-white'
+                    : 'border-white/10 bg-[#0D132B] text-slate-300 hover:text-white'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span>{opt.label}</span>
+              </button>
+            );
+          })}
         </div>
       </section>
 

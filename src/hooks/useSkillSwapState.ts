@@ -4,6 +4,7 @@ import {
   connectRealtime,
   disconnectRealtime,
   emitRealtimeBroadcast,
+  emitTypingStatus,
   type RealtimeMessageEnvelope,
 } from '../lib/realtimeClient';
 import {
@@ -38,6 +39,11 @@ import {
   markMatchingNotificationsRead,
   upsertById,
 } from '../utils/activityHelpers';
+import {
+  pruneExpiredTyping,
+  setTypingUser,
+  type TypingExpiryMap,
+} from '../utils/typing';
 import {
   buildDeterministicRoadmap,
   computeProfileCompletion,
@@ -136,11 +142,20 @@ export function useSkillSwapState() {
   const [lastSeenByUser, setLastSeenByUser] = useState<Record<string, string>>({});
   const [realtimeConnected, setRealtimeConnected] = useState(false);
   const [presenceNowMs, setPresenceNowMs] = useState(() => Date.now());
+  const [typingByConversation, setTypingByConversation] = useState<TypingExpiryMap>({});
 
   useEffect(() => {
     const timer = setInterval(() => setPresenceNowMs(Date.now()), 30_000);
     return () => clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    if (Object.keys(typingByConversation).length === 0) return;
+    const timer = setInterval(() => {
+      setTypingByConversation((prev) => pruneExpiredTyping(prev, Date.now()));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [typingByConversation]);
 
   const pushToast = useCallback(
     (message: string, type: ToastNotice['type'] = 'success') => {
@@ -306,6 +321,9 @@ export function useSkillSwapState() {
               )
               .sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt)),
           }));
+          setTypingByConversation((prev) =>
+            setTypingUser(prev, msg.conversationId, msg.senderId, false)
+          );
           if (msg.senderId !== uid && stateRef.current.notificationPrefs.messages) {
             const sender = stateRef.current.profiles.find((p) => p.id === msg.senderId);
             pushToast(
@@ -412,6 +430,16 @@ export function useSkillSwapState() {
           setLastSeenByUser((prev) => ({ ...prev, [targetId]: seenAt }));
           break;
         }
+        case 'typing:update': {
+          const convId = String(payload.conversationId ?? '');
+          const sender = String(payload.userId ?? event.senderId ?? '');
+          const isTyping = Boolean(payload.isTyping);
+          if (!convId || !sender || sender === uid) return;
+          setTypingByConversation((prev) =>
+            setTypingUser(prev, convId, sender, isTyping, Date.now())
+          );
+          break;
+        }
         default:
           break;
       }
@@ -423,6 +451,7 @@ export function useSkillSwapState() {
     if (!isAuthenticated || !authToken || !activeUserId) {
       setRealtimeConnected(false);
       setOnlineUserIds({});
+      setTypingByConversation({});
       disconnectRealtime();
       return;
     }
@@ -924,10 +953,31 @@ export function useSkillSwapState() {
             entityId: conversationId,
           });
         }
+        emitTypingStatus({
+          conversationId,
+          userId: currentUser.id,
+          targetUserIds: targets,
+          isTyping: false,
+        });
       }
     },
     [dispatchPartnerNotification]
   );
+
+  const sendTypingIndicator = useCallback((conversationId: string, isTyping: boolean) => {
+    const snapshot = stateRef.current;
+    const currentUser = snapshot.activeUser;
+    if (!currentUser || !conversationId) return;
+    const conv = snapshot.conversations.find((c) => c.id === conversationId);
+    const targets = (conv?.participantIds ?? []).filter((id) => id !== currentUser.id);
+    if (targets.length === 0) return;
+    emitTypingStatus({
+      conversationId,
+      userId: currentUser.id,
+      targetUserIds: targets,
+      isTyping,
+    });
+  }, []);
 
   const markConversationRead = useCallback(async (conversationId: string) => {
     const snapshot = stateRef.current;
@@ -1502,6 +1552,7 @@ export function useSkillSwapState() {
     unreadNotificationsCount,
     notificationPrefs: state.notificationPrefs,
     getPresence,
+    typingByConversation,
     toasts,
     dismissToast,
     pushToast,
@@ -1513,6 +1564,7 @@ export function useSkillSwapState() {
     updateTradeStatus,
     incrementTradeProgress,
     sendMessage,
+    sendTypingIndicator,
     markConversationRead,
     markNotificationRead,
     markAllNotificationsRead,

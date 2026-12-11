@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
   :root {
@@ -11,6 +12,11 @@
     font-family: var(--font-sans);
     background-color: #090D1E;
     color: #F1F5F9;
+  }
+
+  html.light {
+    background-color: #F4F6FB;
+    color: #0F172A;
   }
 
   h1, h2, h3, h4, .font-display {
@@ -30,7 +36,38 @@
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
 
-/* Custom subtle scrollbars matching dark navy canvas */
+/* Instagram-style typing dots animation */
+@keyframes typingBounce {
+  0%, 60%, 100% {
+    transform: translateY(0);
+    opacity: 0.45;
+  }
+  30% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
+}
+
+.typing-dot {
+  animation: typingBounce 1.2s infinite ease-in-out;
+}
+
+.typing-dot-2 {
+  animation-delay: 0.16s;
+}
+
+.typing-dot-3 {
+  animation-delay: 0.32s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .typing-dot {
+    animation: none;
+    opacity: 0.85;
+  }
+}
+
+/* Custom subtle scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -41,10 +78,239 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.22);
+  background: rgba(148, 163, 184, 0.25);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.38);
+  background: rgba(148, 163, 184, 0.45);
+}
+
+/* ============================================================================
+   Light Theme Surface & Typography Harmony (triggered when html.light is active)
+   ============================================================================ */
+
+html.light body {
+  background-color: #F4F6FB;
+  color: #0F172A;
+}
+
+/* Canvas & Shell Gradients */
+html.light .from-\[\#090D1E\],
+html.light .via-\[\#0C1127\],
+html.light .to-\[\#111633\] {
+  --tw-gradient-from: #F4F6FB;
+  --tw-gradient-via: #F1F5FB;
+  --tw-gradient-to: #E9EEF8;
+}
+
+/* Primary & Elevated Surfaces */
+html.light .bg-\[\#090D1E\],
+html.light .bg-\[\#090D1E\]\/95 {
+  background-color: #F4F6FB !important;
+}
+
+html.light input.bg-\[\#090D1E\],
+html.light select.bg-\[\#090D1E\],
+html.light textarea.bg-\[\#090D1E\] {
+  background-color: #FFFFFF !important;
+  color: #0F172A !important;
+}
+
+html.light .bg-\[\#0B1024\],
+html.light .bg-\[\#0B1024\]\/95,
+html.light .bg-\[\#0E142C\] {
+  background-color: rgba(255, 255, 255, 0.98) !important;
+}
+
+html.light .bg-\[\#10162F\],
+html.light .bg-\[\#121833\],
+html.light .bg-\[\#121833\]\/90,
+html.light .bg-\[\#111734\],
+html.light .bg-\[\#111734\]\/95,
+html.light .bg-\[\#131A35\],
+html.light .bg-\[\#0F152D\],
+html.light .bg-\[\#141C3B\]\/95 {
+  background-color: #FFFFFF !important;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+html.light .bg-\[\#0D132B\],
+html.light .bg-\[\#0D132B\]\/40,
+html.light .bg-\[\#141C3A\],
+html.light .bg-\[\#151D3D\],
+html.light .bg-\[\#192145\],
+html.light .bg-\[\#192247\] {
+  background-color: #F1F5F9 !important;
+}
+
+@media (min-width: 768px) {
+  html.light .md\:bg-\[\#121833\] {
+    background-color: #FFFFFF !important;
+  }
+}
+
+/* Subtle Translucent Surfaces & Borders */
+html.light .bg-white\/\[0\.02\],
+html.light .bg-white\/\[0\.03\],
+html.light .bg-white\/\[0\.04\],
+html.light .bg-white\/\[0\.05\],
+html.light .bg-white\/\[0\.06\],
+html.light .bg-white\/\[0\.07\],
+html.light .bg-white\/\[0\.08\],
+html.light .bg-white\/10 {
+  background-color: rgba(15, 23, 42, 0.05) !important;
+}
+
+html.light .border-white\/\[0\.05\],
+html.light .border-white\/\[0\.06\],
+html.light .border-white\/\[0\.07\],
+html.light .border-white\/\[0\.08\],
+html.light .border-white\/10,
+html.light .border-white\/15 {
+  border-color: rgba(15, 23, 42, 0.12) !important;
+}
+
+html.light .avatar-dot-border {
+  border-color: #FFFFFF !important;
+}
+
+/* Hero Gradient Heading in Light Mode */
+html.light .hero-gradient-text {
+  background-image: linear-gradient(to right, #6D28D9, #4F46E5, #0F172A) !important;
+}
+
+/* Typography Contrast on Light Surfaces */
+html.light .text-white {
+  color: #0F172A !important;
+}
+
+html.light .text-slate-100,
+html.light .text-slate-200 {
+  color: #1E293B !important;
+}
+
+html.light .text-slate-300 {
+  color: #334155 !important;
+}
+
+html.light .text-slate-400 {
+  color: #475569 !important;
+}
+
+html.light .text-slate-500 {
+  color: #64748B !important;
+}
+
+html.light .text-violet-100 {
+  color: #4C1D95 !important;
+}
+
+html.light .text-violet-200,
+html.light .text-violet-300,
+html.light .text-violet-300\/90,
+html.light .text-violet-400 {
+  color: #6D28D9 !important;
+}
+
+html.light .text-emerald-200,
+html.light .text-emerald-300,
+html.light .text-emerald-300\/90,
+html.light .text-emerald-400 {
+  color: #047857 !important;
+}
+
+html.light .text-rose-200,
+html.light .text-rose-300,
+html.light .text-rose-400 {
+  color: #BE123C !important;
+}
+
+html.light .text-amber-200,
+html.light .text-amber-300 {
+  color: #B45309 !important;
+}
+
+/* Hover States in Light Mode */
+html.light .hover\:text-white:hover {
+  color: #0F172A !important;
+}
+
+html.light .hover\:bg-white\/\[0\.03\]:hover,
+html.light .hover\:bg-white\/\[0\.04\]:hover,
+html.light .hover\:bg-white\/\[0\.06\]:hover,
+html.light .hover\:bg-white\/\[0\.08\]:hover,
+html.light .hover\:bg-white\/5:hover {
+  background-color: rgba(15, 23, 42, 0.08) !important;
+}
+
+/* Solid Accent Buttons, Badges, Avatars & Chat Bubbles ALWAYS Keep Pure White Foreground */
+html.light .bg-violet-600,
+html.light .bg-violet-500,
+html.light .bg-indigo-600,
+html.light .bg-emerald-600,
+html.light .bg-rose-600,
+html.light .from-violet-600,
+html.light .chat-bubble-mine,
+html.light .hover\:bg-violet-600:hover {
+  color: #FFFFFF !important;
+}
+
+html.light .bg-violet-600 *,
+html.light .bg-indigo-600 *,
+html.light .bg-emerald-600 *,
+html.light .bg-rose-600 *,
+html.light .from-violet-600 *,
+html.light .chat-bubble-mine *,
+html.light .hover\:bg-violet-600:hover * {
+  color: #FFFFFF !important;
+}
+
+html.light .bg-violet-600.text-white,
+html.light .bg-emerald-600.text-white,
+html.light .bg-rose-600.text-white,
+html.light .from-violet-600.text-white,
+html.light .chat-bubble-mine.text-white {
+  color: #FFFFFF !important;
+}
+
+/* Translucent Tint Surfaces Keep Deep High-Contrast Ink */
+html.light .bg-violet-600\/10,
+html.light .bg-violet-600\/15,
+html.light .bg-violet-600\/20,
+html.light .bg-violet-600\/25,
+html.light .bg-violet-600\/30 {
+  background-color: rgba(124, 58, 237, 0.12) !important;
+}
+
+html.light .bg-violet-600\/20.text-white,
+html.light .bg-violet-600\/25.text-white,
+html.light .bg-violet-600\/30.text-white {
+  color: #4C1D95 !important;
+}
+
+html.light .bg-emerald-500\/10,
+html.light .bg-emerald-500\/15,
+html.light .bg-emerald-600\/20 {
+  background-color: rgba(16, 185, 129, 0.12) !important;
+}
+
+html.light .bg-rose-500\/10,
+html.light .bg-rose-500\/15,
+html.light .bg-rose-600\/15,
+html.light .bg-rose-950\/20 {
+  background-color: rgba(244, 63, 94, 0.10) !important;
+}
+
+html.light .bg-amber-500\/20 {
+  background-color: rgba(245, 158, 11, 0.14) !important;
+}
+
+html.light .bg-slate-500\/15 {
+  background-color: rgba(100, 116, 139, 0.12) !important;
+}
+
+html.light .theme-icon-btn {
+  background-color: #FFFFFF !important;
+  border-color: rgba(15, 23, 42, 0.12) !important;
 }

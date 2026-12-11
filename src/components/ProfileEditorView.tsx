@@ -1,4 +1,4 @@
-import { Camera, Plus, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { Camera, HelpCircle, Plus, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { AVAILABILITY_SLOTS, SKILL_CATEGORIES } from '../data/seedData';
 import type {
@@ -23,6 +23,7 @@ interface ProfileEditorViewProps {
   activeUser: UserProfile;
   presence: PresenceStatusInfo;
   onSave: (profile: UserProfile) => void;
+  onOpenHowItWorks?: () => void;
 }
 
 const EDITABLE_CATEGORIES = SKILL_CATEGORIES.filter(
@@ -39,7 +40,12 @@ const CATEGORY_HINTS: Record<Exclude<SkillCategory, 'All Skills'>, string> = {
   Excel: 'e.g., Pivot Tables, Dashboards, Formulas',
 };
 
-export function ProfileEditorView({ activeUser, presence, onSave }: ProfileEditorViewProps) {
+export function ProfileEditorView({
+  activeUser,
+  presence,
+  onSave,
+  onOpenHowItWorks,
+}: ProfileEditorViewProps) {
   const [form, setForm] = useState<UserProfile>(() => ({
     ...activeUser,
     languages: dedupeLanguages(activeUser.languages),
@@ -277,6 +283,17 @@ export function ProfileEditorView({ activeUser, presence, onSave }: ProfileEdito
               <span className={`h-2 w-2 rounded-full ${presence.dotClass}`} />
               <span>{presence.label}</span>
             </span>
+            {onOpenHowItWorks && (
+              <button
+                type="button"
+                onClick={onOpenHowItWorks}
+                data-testid="profile-how-it-works-btn"
+                className="inline-flex min-h-[28px] items-center gap-1.5 rounded-full border border-violet-500/35 bg-violet-600/15 px-3 text-xs font-semibold text-violet-200 hover:bg-violet-600/25 transition-colors"
+              >
+                <HelpCircle className="h-3.5 w-3.5" />
+                <span>How to Use Site</span>
+              </button>
+            )}
           </div>
           <p className="text-sm text-slate-400">
             Keep your teaching and learning skills updated for stronger reciprocal matches.

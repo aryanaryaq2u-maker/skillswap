@@ -11,7 +11,8 @@ export type RealtimeEventType =
   | 'review:created'
   | 'notification:new'
   | 'presence:snapshot'
-  | 'presence:update';
+  | 'presence:update'
+  | 'typing:update';
 
 export interface RealtimeMessageEnvelope {
   type: RealtimeEventType | 'ws:connected';
@@ -231,4 +232,40 @@ export async function emitRealtimeBroadcast(envelope: RealtimeMessageEnvelope): 
   } catch {
     // Non-fatal; database persistence & local /ws still handle delivery
   }
+}
+
+export function emitTypingStatus(input: {
+  conversationId: string;
+  userId: string;
+  targetUserIds: string[];
+  isTyping: boolean;
+}): void {
+  if (!input.conversationId || !input.userId || input.targetUserIds.length === 0) return;
+
+  const payload = {
+    conversationId: input.conversationId,
+    userId: input.userId,
+    isTyping: input.isTyping,
+  };
+
+  if (activeWs && activeWs.readyState === WebSocket.OPEN) {
+    try {
+      activeWs.send(
+        JSON.stringify({
+          type: 'typing:update',
+          payload,
+          targetUserIds: input.targetUserIds,
+        })
+      );
+    } catch {
+      // Ignore WS send error
+    }
+  }
+
+  emitRealtimeBroadcast({
+    type: 'typing:update',
+    payload,
+    targetUserIds: input.targetUserIds,
+    senderId: input.userId,
+  }).catch(() => {});
 }

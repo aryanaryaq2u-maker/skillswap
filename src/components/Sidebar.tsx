@@ -3,6 +3,7 @@ import {
   Bookmark,
   Calendar,
   Compass,
+  HelpCircle,
   LogOut,
   Map,
   MessageSquare,
@@ -12,11 +13,14 @@ import {
 } from 'lucide-react';
 import type { AppView, SkillCategory, UserProfile } from '../types/skillswap';
 import type { PresenceStatusInfo } from '../utils/presence';
+import type { ResolvedTheme, ThemePreference } from '../utils/theme';
 import { Avatar } from './Avatar';
+import { ThemeToggleButton } from './ThemeToggleButton';
 
 interface SidebarProps {
   activeView: AppView;
   onSelectView: (view: AppView) => void;
+  onOpenHowItWorks: () => void;
   selectedCategory: SkillCategory;
   onSelectCategory: (cat: SkillCategory) => void;
   categoryCounts: Record<SkillCategory, number>;
@@ -24,6 +28,9 @@ interface SidebarProps {
   unreadMessagesCount: number;
   activeUser: UserProfile;
   presence: PresenceStatusInfo;
+  resolvedTheme: ResolvedTheme;
+  themePreference: ThemePreference;
+  onToggleTheme: () => void;
   onLogout: () => void;
 }
 
@@ -42,6 +49,7 @@ const NAV_ITEMS: { id: AppView; label: string; icon: typeof Compass }[] = [
 export function Sidebar({
   activeView,
   onSelectView,
+  onOpenHowItWorks,
   selectedCategory,
   onSelectCategory,
   categoryCounts,
@@ -49,6 +57,9 @@ export function Sidebar({
   unreadMessagesCount,
   activeUser,
   presence,
+  resolvedTheme,
+  themePreference,
+  onToggleTheme,
   onLogout,
 }: SidebarProps) {
   const categories = Object.keys(categoryCounts) as SkillCategory[];
@@ -57,19 +68,28 @@ export function Sidebar({
   return (
     <aside className="hidden md:flex w-[212px] lg:w-[240px] shrink-0 flex-col justify-between border-r border-white/[0.07] bg-[#0B1024] px-3.5 lg:px-4 py-5 select-none">
       <div className="space-y-6">
-        {/* Brand */}
-        <button
-          type="button"
-          onClick={() => onSelectView('discover')}
-          className="flex w-full items-center gap-3 px-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 rounded-xl"
-        >
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-violet-600 to-indigo-600 shadow-sm shadow-violet-900/40">
-            <ArrowLeftRight className="h-4.5 w-4.5 text-white" />
-          </div>
-          <span className="font-display text-lg font-bold tracking-tight text-white">
-            SkillSwap
-          </span>
-        </button>
+        {/* Brand + Theme */}
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => onSelectView('discover')}
+            className="flex min-w-0 items-center gap-3 px-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 rounded-xl"
+          >
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-600 to-indigo-600 shadow-sm shadow-violet-900/40">
+              <ArrowLeftRight className="h-4.5 w-4.5 text-white" />
+            </div>
+            <span className="font-display text-lg font-bold tracking-tight text-white truncate">
+              SkillSwap
+            </span>
+          </button>
+          <ThemeToggleButton
+            resolvedTheme={resolvedTheme}
+            themePreference={themePreference}
+            onToggle={onToggleTheme}
+            size="sm"
+            testId="sidebar-theme-toggle-btn"
+          />
+        </div>
 
         {/* Primary Navigation */}
         <nav aria-label="Primary navigation" className="space-y-1">
@@ -141,8 +161,18 @@ export function Sidebar({
         </div>
       </div>
 
-      {/* Bottom Motivation & Current Account Card */}
+      {/* Bottom How It Works & Current Account Card */}
       <div className="space-y-3 pt-4 border-t border-white/[0.06]">
+        <button
+          type="button"
+          onClick={onOpenHowItWorks}
+          data-testid="sidebar-how-it-works-btn"
+          className="flex w-full items-center gap-2.5 rounded-xl border border-violet-500/25 bg-violet-600/15 px-3 py-2.5 text-xs font-semibold text-violet-200 hover:bg-violet-600/25 transition-colors"
+        >
+          <HelpCircle className="h-4 w-4 shrink-0 text-violet-300" />
+          <span>How SkillSwap Works</span>
+        </button>
+
         <div className="rounded-2xl bg-gradient-to-br from-violet-600/18 to-indigo-700/15 p-3.5 border border-violet-500/20">
           <p className="text-xs font-medium text-slate-200 leading-relaxed">
             Share what you know. Learn what inspires you.
@@ -165,8 +195,7 @@ export function Sidebar({
             <div className="min-w-0 flex-1">
               <p className="text-xs font-semibold text-white truncate">{displayLabel}</p>
               <p className="text-[11px] text-slate-400 truncate">
-                @{activeUser.username} ·{' '}
-                <span className={presence.textClass}>{presence.shortLabel}</span>
+                @{activeUser.username}
               </p>
             </div>
           </button>

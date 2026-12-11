@@ -17,7 +17,9 @@ import type {
 } from '../types/skillswap';
 import { computeMatchScore, filterProfiles } from '../utils/matching';
 import type { PresenceStatusInfo } from '../utils/presence';
+import type { ResolvedTheme, ThemePreference } from '../utils/theme';
 import { Avatar } from './Avatar';
+import { ThemeToggleButton } from './ThemeToggleButton';
 
 interface DiscoverViewProps {
   activeUser: UserProfile;
@@ -39,6 +41,9 @@ interface DiscoverViewProps {
   onOpenTrades: () => void;
   onOpenMessages: () => void;
   onOpenSchedule: () => void;
+  resolvedTheme: ResolvedTheme;
+  themePreference: ThemePreference;
+  onToggleTheme: () => void;
 }
 
 export function DiscoverView({
@@ -61,6 +66,9 @@ export function DiscoverView({
   onOpenTrades,
   onOpenMessages,
   onOpenSchedule,
+  resolvedTheme,
+  themePreference,
+  onToggleTheme,
 }: DiscoverViewProps) {
   const myPresence = getPresence(activeUser.id, activeUser.lastSeenAt);
   const [searchQuery, setSearchQuery] = useState('');
@@ -237,6 +245,14 @@ export function DiscoverView({
             )}
           </div>
 
+          <ThemeToggleButton
+            resolvedTheme={resolvedTheme}
+            themePreference={themePreference}
+            onToggle={onToggleTheme}
+            size="sm"
+            testId="desktop-theme-toggle-btn"
+          />
+
           <button
             type="button"
             onClick={onOpenProfileEditor}
@@ -269,7 +285,7 @@ export function DiscoverView({
           <h1 className="font-display text-3xl sm:text-4xl lg:text-[42px] font-bold tracking-tight text-white leading-[1.12] [text-wrap:balance]">
             Trade skills.
             <br />
-            <span className="bg-gradient-to-r from-violet-300 via-indigo-200 to-white bg-clip-text text-transparent">
+            <span className="hero-gradient-text bg-gradient-to-r from-violet-300 via-indigo-200 to-white bg-clip-text text-transparent">
               Grow together.
             </span>
           </h1>
@@ -532,13 +548,20 @@ function ProfileCard({
               <h2 className="font-display text-sm font-semibold text-white truncate group-hover:text-violet-300 transition-colors">
                 {profile.displayName || profile.username || 'Member'}
               </h2>
-              <p className="text-xs truncate tabular-nums flex items-center gap-1.5">
-                <span className={`inline-block h-1.5 w-1.5 rounded-full shrink-0 ${presence.dotClass}`} />
-                <span className={presence.textClass}>{presence.label}</span>
-                {profile.locationVisibility !== 'hidden' && profile.distanceKm !== undefined && (
-                  <span className="text-slate-400">· {profile.distanceKm} km</span>
-                )}
-              </p>
+              {(profile.username ||
+                (profile.locationVisibility !== 'hidden' && profile.distanceKm !== undefined)) && (
+                <p className="text-xs text-slate-400 truncate tabular-nums">
+                  {profile.username ? `@${profile.username}` : ''}
+                  {profile.username &&
+                  profile.locationVisibility !== 'hidden' &&
+                  profile.distanceKm !== undefined
+                    ? ' · '
+                    : ''}
+                  {profile.locationVisibility !== 'hidden' && profile.distanceKm !== undefined
+                    ? `${profile.distanceKm} km`
+                    : ''}
+                </p>
+              )}
             </div>
           </button>
 

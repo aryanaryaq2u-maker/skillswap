@@ -19,6 +19,7 @@ import type {
 } from '../types/skillswap';
 import { countUnreadForConversation } from '../utils/activityHelpers';
 import type { PresenceStatusInfo } from '../utils/presence';
+import { isPartnerTypingInConversation, type TypingExpiryMap } from '../utils/typing';
 import { Avatar } from './Avatar';
 
 interface MessagesViewProps {
@@ -27,10 +28,12 @@ interface MessagesViewProps {
   trades: Trade[];
   conversations: Conversation[];
   messages: ChatMessage[];
+  typingByConversation: TypingExpiryMap;
   initialTradeId?: string | null;
   getPresence: (profileId: string, lastSeenAt?: string) => PresenceStatusInfo;
   onBack?: () => void;
   onSendMessage: (conversationId: string, text: string) => void;
+  onTypingChange: (conversationId: string, isTyping: boolean) => void;
   onMarkConversationRead: (conversationId: string) => void;
   onProposeSession: (payload: {
     tradeId: string;
@@ -68,10 +71,12 @@ export function MessagesView({
   trades,
   conversations,
   messages,
+  typingByConversation,
   initialTradeId,
   getPresence,
   onBack,
   onSendMessage,
+  onTypingChange,
   onMarkConversationRead,
   onProposeSession,
 }: MessagesViewProps) {
@@ -119,6 +124,8 @@ export function MessagesView({
   const [meetingMode, setMeetingMode] = useState<SessionFormat>('online');
   const [sessionNotes, setSessionNotes] = useState('');
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const lastTypingSentAtRef = useRef<number>(0);
+  const typingStopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (initialTradeId) {
@@ -164,6 +171,10 @@ export function MessagesView({
       )
     : undefined;
 
+  const activePartnerIsTyping = activeConv
+    ? isPartnerTypingInConversation(typingByConversation, activeConv.id, activePartner?.id)
+    : false;
+
   const threadMessages = useMemo(
     () =>
       activeConv
@@ -184,12 +195,52 @@ export function MessagesView({
     }
   }, [isThreadVisible, activeConv, messages, activeUser.id, onMarkConversationRead]);
 
-  // Smooth auto-scroll to newest message
+  // Smooth auto-scroll to newest message or typing bubble
   useEffect(() => {
     if (isThreadVisible) {
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
     }
-  }, [isThreadVisible, activeConv?.id, threadMessages.length]);
+  }, [isThreadVisible, activeConv?.id, threadMessages.length, activePartnerIsTyping]);
+
+  // Clear typing timer on conversation switch / unmount
+  useEffect(() => {
+    return () => {
+      if (typingStopTimerRef.current) {
+        clearTimeout(typingStopTimerRef.current);
+        typingStopTimerRef.current = null;
+      }
+      if (activeConv?.id) {
+        onTypingChange(activeConv.id, false);
+      }
+    };
+  }, [activeConv?.id, onTypingChange]);
+
+  const handleDraftChange = (val: string) => {
+    setDraft(val);
+    if (!activeConv) return;
+
+    if (typingStopTimerRef.current) {
+      clearTimeout(typingStopTimerRef.current);
+      typingStopTimerRef.current = null;
+    }
+
+    if (!val.trim()) {
+      lastTypingSentAtRef.current = 0;
+      onTypingChange(activeConv.id, false);
+      return;
+    }
+
+    const now = Date.now();
+    if (now - lastTypingSentAtRef.current > 1400) {
+      lastTypingSentAtRef.current = now;
+      onTypingChange(activeConv.id, true);
+    }
+
+    typingStopTimerRef.current = setTimeout(() => {
+      lastTypingSentAtRef.current = 0;
+      onTypingChange(activeConv.id, false);
+    }, 2500);
+  };
 
   const handleSelectConversation = (convId: string) => {
     setSelectedConvId(convId);
@@ -200,6 +251,12 @@ export function MessagesView({
   const handleSend = (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeConv || !draft.trim()) return;
+    if (typingStopTimerRef.current) {
+      clearTimeout(typingStopTimerRef.current);
+      typingStopTimerRef.current = null;
+    }
+    lastTypingSentAtRef.current = 0;
+    onTypingChange(activeConv.id, false);
     onSendMessage(activeConv.id, draft);
     setDraft('');
   };
@@ -227,31 +284,33 @@ export function MessagesView({
     return (
       <div
         data-testid="messages-fullscreen-shell"
-        className="fixed inset-0 z-40 flex flex-col bg-[#090D1E] md:static md:inset-auto md:z-auto md:bg-transparent md:space-y-4"
+        className="fixed inset-0 z-40 flex flex-col bg-slate-50 dark:bg-[#090D1E] md:static md:inset-auto md:z-auto md:bg-transparent md:space-y-4"
       >
-        <div className="flex items-center gap-3 border-b border-white/[0.08] bg-[#0B1024] px-4 py-3 md:border-b-0 md:bg-transparent md:px-0 md:py-0">
+        <div className="flex items-center gap-3 border-b border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0B1024] px-4 py-3 md:border-b-0 md:bg-transparent md:px-0 md:py-0">
           {onBack && (
             <button
               type="button"
               onClick={onBack}
               aria-label="Back"
               data-testid="chat-back-btn"
-              className="md:hidden flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-slate-100 hover:bg-white/[0.08]"
+              className="md:hidden flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-white/[0.04] text-slate-800 dark:text-slate-100 hover:bg-slate-200 dark:hover:bg-white/[0.08]"
             >
               <ArrowLeft className="h-4 w-4" />
             </button>
           )}
-          <h1 className="font-display text-xl md:text-2xl font-bold text-white">Messages</h1>
+          <h1 className="font-display text-xl md:text-2xl font-bold text-slate-900 dark:text-white">
+            Messages
+          </h1>
         </div>
         <div className="flex-1 flex items-center justify-center p-4 md:block md:p-0">
-          <div className="w-full rounded-2xl border border-white/[0.08] bg-[#121833] p-8 md:p-10 text-center space-y-3">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-violet-600/20 text-violet-300">
+          <div className="w-full rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#121833] p-8 md:p-10 text-center space-y-3 shadow-sm">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-violet-100 dark:bg-violet-600/20 text-violet-700 dark:text-violet-300">
               <MessageSquare className="h-5 w-5" />
             </div>
-            <p className="font-display text-base font-semibold text-white">
+            <p className="font-display text-base font-semibold text-slate-900 dark:text-white">
               No conversations yet
             </p>
-            <p className="text-sm text-slate-400 max-w-md mx-auto">
+            <p className="text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
               Chat unlocks automatically whenever you send or receive a skill exchange request.
             </p>
             {onBack && (
@@ -273,10 +332,10 @@ export function MessagesView({
   return (
     <div
       data-testid="messages-fullscreen-shell"
-      className="fixed inset-0 z-40 flex flex-col bg-[#090D1E] md:static md:inset-auto md:z-auto md:bg-transparent md:space-y-4"
+      className="fixed inset-0 z-40 flex flex-col bg-slate-50 dark:bg-[#090D1E] md:static md:inset-auto md:z-auto md:bg-transparent md:space-y-4"
     >
       <div
-        className={`items-center justify-between border-b border-white/[0.08] bg-[#0B1024] px-4 py-3 md:border-b-0 md:bg-transparent md:px-0 md:py-0 ${
+        className={`items-center justify-between border-b border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0B1024] px-4 py-3 md:border-b-0 md:bg-transparent md:px-0 md:py-0 ${
           mobileShowThread ? 'hidden lg:flex' : 'flex'
         }`}
       >
@@ -287,14 +346,16 @@ export function MessagesView({
               onClick={onBack}
               aria-label="Back"
               data-testid="chat-back-btn"
-              className="md:hidden flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-slate-100 hover:bg-white/[0.08]"
+              className="md:hidden flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-white/[0.04] text-slate-800 dark:text-slate-100 hover:bg-slate-200 dark:hover:bg-white/[0.08]"
             >
               <ArrowLeft className="h-4 w-4" />
             </button>
           )}
-          <h1 className="font-display text-xl md:text-2xl font-bold text-white">Messages</h1>
+          <h1 className="font-display text-xl md:text-2xl font-bold text-slate-900 dark:text-white">
+            Messages
+          </h1>
         </div>
-        <span className="text-xs text-slate-400 tabular-nums">
+        <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
           {userConversations.length}{' '}
           {userConversations.length === 1 ? 'conversation' : 'conversations'}
         </span>
@@ -304,11 +365,11 @@ export function MessagesView({
         {/* Conversation List */}
         <section
           aria-label="Conversations"
-          className={`h-full min-h-0 lg:col-span-4 flex flex-col bg-[#090D1E] md:rounded-2xl md:border md:border-white/[0.08] md:bg-[#121833] overflow-hidden ${
+          className={`h-full min-h-0 lg:col-span-4 flex flex-col bg-white dark:bg-[#121833] md:rounded-2xl md:border md:border-slate-200 dark:md:border-white/[0.08] overflow-hidden shadow-xs ${
             mobileShowThread ? 'hidden lg:flex' : 'flex'
           }`}
         >
-          <div className="p-3 border-b border-white/[0.07] bg-[#141C3A]">
+          <div className="p-3 border-b border-slate-200 dark:border-white/[0.07] bg-slate-50 dark:bg-[#141C3A]">
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <input
@@ -317,14 +378,14 @@ export function MessagesView({
                 onChange={(e) => setConvSearch(e.target.value)}
                 placeholder="Search chats or skills..."
                 aria-label="Search conversations"
-                className="w-full min-h-[38px] rounded-xl border border-white/10 bg-[#090D1E] pl-9 pr-8 text-xs text-white placeholder:text-slate-500 focus:border-violet-500 focus:outline-none"
+                className="w-full min-h-[40px] rounded-full border border-slate-200 dark:border-white/10 bg-white dark:bg-[#090D1E] pl-9 pr-8 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-violet-500 focus:outline-none"
               />
               {convSearch && (
                 <button
                   type="button"
                   onClick={() => setConvSearch('')}
                   aria-label="Clear chat search"
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-white"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -334,7 +395,7 @@ export function MessagesView({
 
           <div className="flex-1 overflow-y-auto p-2.5 space-y-1.5">
             {filteredConversations.length === 0 ? (
-              <p className="py-8 text-center text-xs text-slate-400">
+              <p className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">
                 No conversations match "{convSearch}".
               </p>
             ) : (
@@ -351,18 +412,23 @@ export function MessagesView({
                   conv.id,
                   activeUser.id
                 );
+                const convPartnerTyping = isPartnerTypingInConversation(
+                  typingByConversation,
+                  conv.id,
+                  partnerId
+                );
 
                 return (
                   <button
                     key={conv.id}
                     type="button"
                     onClick={() => handleSelectConversation(conv.id)}
-                    className={`flex w-full items-start gap-3 rounded-xl p-3 text-left transition-colors ${
+                    className={`flex w-full items-start gap-3 rounded-2xl p-3 text-left transition-colors ${
                       isSelected
-                        ? 'bg-violet-600/20 border border-violet-500/45 shadow-sm'
+                        ? 'bg-violet-50 border border-violet-300 dark:bg-violet-600/20 dark:border-violet-500/45 shadow-xs'
                         : unreadCount > 0
-                        ? 'bg-white/[0.04] border border-violet-500/25 hover:bg-white/[0.06]'
-                        : 'hover:bg-white/[0.04] border border-transparent'
+                        ? 'bg-slate-50 border border-violet-200 hover:bg-slate-100 dark:bg-white/[0.04] dark:border-violet-500/25 dark:hover:bg-white/[0.06]'
+                        : 'hover:bg-slate-50 dark:hover:bg-white/[0.04] border border-transparent'
                     }`}
                   >
                     <Avatar
@@ -370,33 +436,40 @@ export function MessagesView({
                       src={partner?.photoURL}
                       size="sm"
                       presenceState={partnerPresence.state}
-                      presenceLabel={partnerPresence.label}
                     />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
-                        <p className="text-sm font-semibold text-white truncate">
+                        <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
                           {partner?.displayName ?? partner?.username ?? 'Partner'}
                         </p>
-                        <span className="text-[10px] text-slate-400 tabular-nums shrink-0">
+                        <span className="text-[10px] text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
                           {formatShortRelativeTime(conv.lastMessageAt)}
                         </span>
                       </div>
 
                       {trade && (
-                        <p className="text-[11px] text-violet-300/90 truncate mt-0.5">
+                        <p className="text-[11px] font-medium text-violet-700 dark:text-violet-300/90 truncate mt-0.5">
                           {trade.requesterTeachSkill} ↔ {trade.requesterLearnSkill} ·{' '}
                           <span className="capitalize">{trade.status}</span>
                         </p>
                       )}
 
                       <div className="mt-1 flex items-center justify-between gap-2">
-                        <p
-                          className={`text-xs truncate ${
-                            unreadCount > 0 ? 'font-semibold text-slate-100' : 'text-slate-400'
-                          }`}
-                        >
-                          {conv.lastMessage}
-                        </p>
+                        {convPartnerTyping ? (
+                          <p className="text-xs font-semibold text-violet-600 dark:text-violet-300 truncate">
+                            Typing...
+                          </p>
+                        ) : (
+                          <p
+                            className={`text-xs truncate ${
+                              unreadCount > 0
+                                ? 'font-semibold text-slate-900 dark:text-slate-100'
+                                : 'text-slate-500 dark:text-slate-400'
+                            }`}
+                          >
+                            {conv.lastMessage}
+                          </p>
+                        )}
                         {unreadCount > 0 && (
                           <span
                             data-testid="conv-unread-badge"
@@ -417,21 +490,21 @@ export function MessagesView({
         {/* Active Thread */}
         <section
           aria-label="Active chat thread"
-          className={`h-full min-h-0 lg:col-span-8 flex flex-col bg-[#090D1E] md:rounded-2xl md:border md:border-white/[0.08] md:bg-[#121833] overflow-hidden ${
+          className={`h-full min-h-0 lg:col-span-8 flex flex-col bg-white dark:bg-[#121833] md:rounded-2xl md:border md:border-slate-200 dark:md:border-white/[0.08] overflow-hidden shadow-xs ${
             mobileShowThread ? 'flex' : 'hidden lg:flex'
           }`}
         >
           {activeConv && activeTrade ? (
             <>
-              {/* Pinned Exchange Context Header */}
-              <div className="border-b border-white/[0.08] bg-[#151D3D] px-3.5 py-3 sm:px-4 flex items-center justify-between gap-2">
+              {/* Pinned Instagram-Style Exchange Context Header */}
+              <div className="border-b border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#151D3D] px-3.5 py-3 sm:px-4 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
                   <button
                     type="button"
                     onClick={() => setMobileShowThread(false)}
                     aria-label="Back to conversations"
                     data-testid="thread-back-btn"
-                    className="lg:hidden flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.03] text-slate-200 hover:bg-white/[0.08]"
+                    className="lg:hidden flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-white/[0.03] text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-white/[0.08]"
                   >
                     <ArrowLeft className="h-4 w-4" />
                   </button>
@@ -440,27 +513,26 @@ export function MessagesView({
                     src={activePartner?.photoURL}
                     size="sm"
                     presenceState={activePartnerPresence.state}
-                    presenceLabel={activePartnerPresence.label}
                   />
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <p className="text-sm font-semibold text-white truncate">
+                      <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
                         {activePartner?.displayName ?? activePartner?.username ?? 'Partner'}
                       </p>
-                      <span
-                        className={`inline-flex items-center gap-1 text-[10px] font-medium ${activePartnerPresence.textClass}`}
-                      >
+                      {activePartnerIsTyping ? (
                         <span
-                          aria-hidden="true"
-                          className={`h-1.5 w-1.5 rounded-full ${activePartnerPresence.dotClass}`}
-                        />
-                        {activePartnerPresence.shortLabel}
-                      </span>
-                      <span className="hidden sm:inline-block rounded-md bg-white/[0.06] px-1.5 py-0.5 text-[10px] capitalize text-slate-300">
-                        {activeTrade.status}
-                      </span>
+                          data-testid="chat-header-typing"
+                          className="text-[11px] font-semibold text-violet-600 dark:text-violet-300"
+                        >
+                          typing...
+                        </span>
+                      ) : (
+                        <span className="hidden sm:inline-block rounded-md bg-slate-100 dark:bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-medium capitalize text-slate-700 dark:text-slate-300">
+                          {activeTrade.status}
+                        </span>
+                      )}
                     </div>
-                    <p className="text-[11px] sm:text-xs text-violet-300 truncate">
+                    <p className="text-[11px] sm:text-xs font-medium text-violet-700 dark:text-violet-300 truncate">
                       <ArrowLeftRight className="inline h-3 w-3 mr-1" />
                       {activeTrade.requesterTeachSkill} ↔ {activeTrade.requesterLearnSkill} ·{' '}
                       {activeTrade.sessionCount}×{activeTrade.sessionMinutes}m
@@ -471,11 +543,16 @@ export function MessagesView({
                 <button
                   type="button"
                   onClick={() => setProposeOpen((prev) => !prev)}
-                  className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border border-violet-500/40 bg-violet-600/20 px-2.5 sm:px-3 text-xs font-semibold text-violet-200 hover:bg-violet-600/35 transition-colors"
+                  aria-label="Propose session"
+                  title="Propose session"
+                  data-testid="chat-schedule-icon-btn"
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full border transition-colors ${
+                    proposeOpen
+                      ? 'border-violet-600 bg-violet-600 text-white'
+                      : 'border-slate-200 dark:border-violet-500/40 bg-slate-100 dark:bg-violet-600/20 text-violet-700 dark:text-violet-200 hover:bg-violet-100 dark:hover:bg-violet-600/35'
+                  }`}
                 >
-                  <Calendar className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Propose Session</span>
-                  <span className="sm:hidden">Schedule</span>
+                  <Calendar className="h-4.5 w-4.5" />
                 </button>
               </div>
 
@@ -483,9 +560,11 @@ export function MessagesView({
               {proposeOpen && (
                 <form
                   onSubmit={handlePropose}
-                  className="border-b border-white/[0.08] bg-[#0D132B] p-3.5 sm:p-4 space-y-3"
+                  className="border-b border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-[#0D132B] p-3.5 sm:p-4 space-y-3"
                 >
-                  <p className="text-xs font-semibold text-white">Propose Next Session Time</p>
+                  <p className="text-xs font-semibold text-slate-900 dark:text-white">
+                    Propose Next Session Time
+                  </p>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     <input
                       type="datetime-local"
@@ -493,7 +572,7 @@ export function MessagesView({
                       onChange={(e) => setStartAt(e.target.value)}
                       required
                       aria-label="Proposed date and time"
-                      className="rounded-lg border border-white/10 bg-[#090D1E] px-2.5 py-2 text-xs text-white"
+                      className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#090D1E] px-2.5 py-2 text-xs text-slate-900 dark:text-white"
                     />
                     <select
                       value={durationMinutes}
@@ -501,7 +580,7 @@ export function MessagesView({
                         setDurationMinutes(Number(e.target.value) as 30 | 45 | 60)
                       }
                       aria-label="Session duration"
-                      className="rounded-lg border border-white/10 bg-[#090D1E] px-2.5 py-2 text-xs text-white"
+                      className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#090D1E] px-2.5 py-2 text-xs text-slate-900 dark:text-white"
                     >
                       <option value={30}>30 minutes</option>
                       <option value={45}>45 minutes</option>
@@ -511,7 +590,7 @@ export function MessagesView({
                       value={meetingMode}
                       onChange={(e) => setMeetingMode(e.target.value as SessionFormat)}
                       aria-label="Meeting format"
-                      className="rounded-lg border border-white/10 bg-[#090D1E] px-2.5 py-2 text-xs text-white"
+                      className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#090D1E] px-2.5 py-2 text-xs text-slate-900 dark:text-white"
                     >
                       <option value="online">Online</option>
                       <option value="in-person">In-Person</option>
@@ -523,18 +602,18 @@ export function MessagesView({
                       value={sessionNotes}
                       onChange={(e) => setSessionNotes(e.target.value)}
                       placeholder="Topic focus for this session..."
-                      className="flex-1 min-w-[180px] rounded-lg border border-white/10 bg-[#090D1E] px-3 py-2 text-xs text-white placeholder:text-slate-500"
+                      className="flex-1 min-w-[180px] rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#090D1E] px-3 py-2 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500"
                     />
                     <button
                       type="button"
                       onClick={() => setProposeOpen(false)}
-                      className="px-3 py-2 text-xs text-slate-400 hover:text-white"
+                      className="px-3 py-2 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
                     >
                       Cancel
                     </button>
                     <button
                       type="submit"
-                      className="rounded-lg bg-violet-600 px-4 py-2 text-xs font-semibold text-white hover:bg-violet-500"
+                      className="rounded-xl bg-violet-600 px-4 py-2 text-xs font-semibold text-white hover:bg-violet-500"
                     >
                       Send Proposal
                     </button>
@@ -543,7 +622,7 @@ export function MessagesView({
               )}
 
               {/* Scrollable Message Feed */}
-              <div className="flex-1 overflow-y-auto px-3.5 py-4 sm:px-5 space-y-3 bg-[#0D132B]/40">
+              <div className="flex-1 overflow-y-auto px-3.5 py-4 sm:px-5 space-y-3 bg-slate-50/90 dark:bg-[#0D132B]/40">
                 {threadMessages.map((msg, idx) => {
                   const isMine = msg.senderId === activeUser.id;
                   const prevMsg = idx > 0 ? threadMessages[idx - 1] : null;
@@ -557,7 +636,7 @@ export function MessagesView({
                     <div key={msg.id} className="space-y-2">
                       {showDayDivider && (
                         <div className="flex items-center justify-center py-1">
-                          <span className="rounded-full border border-white/[0.06] bg-[#141C3A] px-3 py-0.5 text-[10px] font-medium text-slate-400">
+                          <span className="rounded-full border border-slate-200 dark:border-white/[0.06] bg-white dark:bg-[#141C3A] px-3 py-0.5 text-[10px] font-medium text-slate-500 dark:text-slate-400 shadow-2xs">
                             {formatDayLabel(msg.createdAt)}
                           </span>
                         </div>
@@ -565,7 +644,7 @@ export function MessagesView({
 
                       {msg.messageType === 'status_update' ? (
                         <div className="text-center py-1">
-                          <span className="inline-block rounded-xl border border-white/[0.06] bg-white/[0.04] px-3 py-1.5 text-[11px] text-slate-300">
+                          <span className="inline-block rounded-xl border border-slate-200 dark:border-white/[0.06] bg-white dark:bg-white/[0.04] px-3 py-1.5 text-[11px] text-slate-600 dark:text-slate-300 shadow-2xs">
                             {msg.text}
                           </span>
                         </div>
@@ -585,18 +664,27 @@ export function MessagesView({
                             />
                           )}
                           <div
-                            className={`max-w-[82%] sm:max-w-[72%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed shadow-sm ${
-                              msg.messageType === 'session_proposal'
-                                ? 'border border-violet-500/40 bg-violet-600/20 text-violet-100'
-                                : isMine
-                                ? 'rounded-br-md bg-gradient-to-r from-violet-600 to-indigo-600 text-white'
-                                : 'rounded-bl-md border border-white/[0.07] bg-[#192145] text-slate-100'
+                            className={`flex flex-col max-w-[82%] sm:max-w-[72%] ${
+                              isMine ? 'items-end' : 'items-start'
                             }`}
                           >
-                            <p className="whitespace-pre-wrap break-words">{msg.text}</p>
                             <div
-                              className={`mt-1 flex items-center gap-1 text-[10px] tabular-nums ${
-                                isMine ? 'justify-end text-violet-100/80' : 'text-slate-400'
+                              data-testid={isMine ? 'sent-message-bubble' : 'received-message-bubble'}
+                              className={`rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed shadow-sm ${
+                                msg.messageType === 'session_proposal'
+                                  ? 'border border-violet-300 bg-violet-50 text-violet-950 dark:border-violet-500/40 dark:bg-violet-600/20 dark:text-violet-100'
+                                  : isMine
+                                  ? 'chat-bubble-mine rounded-br-md bg-gradient-to-r from-violet-600 to-indigo-600 text-white'
+                                  : 'rounded-bl-md border border-slate-200 bg-white text-slate-900 dark:border-white/[0.07] dark:bg-[#192145] dark:text-slate-100'
+                              }`}
+                            >
+                              <p className="whitespace-pre-wrap break-words">{msg.text}</p>
+                            </div>
+                            <div
+                              className={`mt-1 flex items-center gap-1 px-1 text-[10px] tabular-nums ${
+                                isMine
+                                  ? 'justify-end text-slate-500 dark:text-slate-400'
+                                  : 'justify-start text-slate-500 dark:text-slate-400'
                               }`}
                             >
                               <span>
@@ -608,11 +696,16 @@ export function MessagesView({
                               {isMine &&
                                 (partnerHasRead ? (
                                   <CheckCheck
+                                    data-testid="blue-read-tick"
                                     aria-label="Seen by partner"
-                                    className="h-3 w-3 text-emerald-300"
+                                    className="h-3.5 w-3.5 text-[#0284C7] dark:text-[#38BDF8]"
                                   />
                                 ) : (
-                                  <Check aria-label="Sent" className="h-3 w-3 opacity-75" />
+                                  <Check
+                                    data-testid="sent-single-tick"
+                                    aria-label="Sent"
+                                    className="h-3.5 w-3.5 text-slate-400 dark:text-slate-500"
+                                  />
                                 ))}
                             </div>
                           </div>
@@ -621,29 +714,57 @@ export function MessagesView({
                     </div>
                   );
                 })}
+
+                {/* Instagram-style animated 3-dot Typing Indicator Bubble */}
+                {activePartnerIsTyping && (
+                  <div
+                    data-testid="typing-indicator-bubble"
+                    className="flex items-end gap-2 justify-start pt-1"
+                  >
+                    <Avatar
+                      name={activePartner?.displayName ?? activePartner?.username ?? 'Partner'}
+                      src={activePartner?.photoURL}
+                      size="xs"
+                    />
+                    <div className="inline-flex items-center gap-1.5 rounded-2xl rounded-bl-md border border-slate-200 bg-white px-4 py-3 shadow-xs dark:border-white/[0.07] dark:bg-[#192145]">
+                      <span className="typing-dot h-2 w-2 rounded-full bg-slate-400 dark:bg-slate-300" />
+                      <span className="typing-dot typing-dot-2 h-2 w-2 rounded-full bg-slate-400 dark:bg-slate-300" />
+                      <span className="typing-dot typing-dot-3 h-2 w-2 rounded-full bg-slate-400 dark:bg-slate-300" />
+                    </div>
+                  </div>
+                )}
+
                 <div ref={messagesEndRef} />
               </div>
 
-              {/* Sticky Composer */}
+              {/* Sticky Instagram-Style Composer */}
               <form
                 onSubmit={handleSend}
-                className="border-t border-white/[0.08] p-3 sm:px-4 flex items-center gap-2 bg-[#0E142C]"
+                className="border-t border-slate-200 dark:border-white/[0.08] p-3 sm:px-4 flex items-center gap-2.5 bg-white dark:bg-[#0E142C]"
               >
                 <input
                   type="text"
                   value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
+                  onChange={(e) => handleDraftChange(e.target.value)}
+                  onBlur={() => {
+                    if (activeConv) {
+                      lastTypingSentAtRef.current = 0;
+                      onTypingChange(activeConv.id, false);
+                    }
+                  }}
                   placeholder={`Message ${
                     activePartner?.displayName ?? activePartner?.username ?? 'Partner'
                   }...`}
                   aria-label="Chat message"
-                  className="flex-1 min-h-[44px] rounded-xl border border-white/10 bg-[#090D1E] px-3.5 text-sm text-white placeholder:text-slate-500 focus:border-violet-500 focus:outline-none"
+                  data-testid="chat-message-input"
+                  className="flex-1 min-h-[44px] rounded-full border border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-[#090D1E] px-4 text-sm text-slate-900 dark:text-white placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:border-violet-500 focus:bg-white dark:focus:bg-[#090D1E] focus:outline-none"
                 />
                 <button
                   type="submit"
                   disabled={!draft.trim()}
                   aria-label="Send message"
-                  className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-xl bg-violet-600 text-white hover:bg-violet-500 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                  data-testid="chat-send-btn"
+                  className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-full bg-gradient-to-r from-violet-600 to-indigo-600 text-white shadow-sm hover:from-violet-500 hover:to-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed transition-all"
                 >
                   <Send className="h-4 w-4" />
                 </button>
@@ -651,7 +772,9 @@ export function MessagesView({
             </>
           ) : (
             <div className="flex flex-1 items-center justify-center p-8 text-center">
-              <p className="text-sm text-slate-400">Select a conversation to view messages.</p>
+              <p className="text-sm text-slate-500 dark:text-slate-400">
+                Select a conversation to view messages.
+              </p>
             </div>
           )}
         </section>

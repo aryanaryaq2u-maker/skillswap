@@ -84,12 +84,12 @@ export function ProfileDetailModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/65 sm:p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label={`${profile.displayName} profile details`}
     >
-      <div className="relative max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-white/10 bg-[#10162F] p-6 shadow-2xl space-y-6">
+      <div className="relative max-h-[92dvh] w-full sm:max-w-2xl overflow-y-auto rounded-t-3xl sm:rounded-3xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#10162F] p-5 sm:p-6 shadow-2xl space-y-6">
         {/* Top Row */}
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-center gap-4">
@@ -111,13 +111,6 @@ export function ProfileDetailModal({
                     @{profile.username}
                   </span>
                 )}
-                <span
-                  data-testid="modal-presence-badge"
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium ${presence.badgeClass}`}
-                >
-                  <span className={`h-2 w-2 rounded-full ${presence.dotClass}`} />
-                  <span>{presence.label}</span>
-                </span>
               </div>
               <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400 tabular-nums">
                 <span className="inline-flex items-center gap-1 text-amber-300 font-medium">

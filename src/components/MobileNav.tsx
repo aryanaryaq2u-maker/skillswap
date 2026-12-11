@@ -4,6 +4,7 @@ import {
   Bookmark,
   Calendar,
   Compass,
+  HelpCircle,
   LogOut,
   Map,
   MessageSquare,
@@ -16,12 +17,15 @@ import {
 import { useState } from 'react';
 import type { ActivityNotification, AppView, UserProfile } from '../types/skillswap';
 import type { PresenceStatusInfo } from '../utils/presence';
+import type { ResolvedTheme, ThemePreference } from '../utils/theme';
 import { Avatar } from './Avatar';
+import { ThemeToggleButton } from './ThemeToggleButton';
 
 interface MobileNavProps {
   activeView: AppView;
   onSelectView: (view: AppView) => void;
   onOpenQuickTrade: () => void;
+  onOpenHowItWorks: () => void;
   pendingTradesCount: number;
   unreadMessagesCount: number;
   notifications: ActivityNotification[];
@@ -30,25 +34,17 @@ interface MobileNavProps {
   onMarkAllNotificationsRead: () => void;
   activeUser: UserProfile;
   presence: PresenceStatusInfo;
+  resolvedTheme: ResolvedTheme;
+  themePreference: ThemePreference;
+  onToggleTheme: () => void;
   onLogout: () => void;
 }
-
-const VIEW_TITLES: Record<AppView, string> = {
-  discover: 'Discover',
-  trades: 'My Trades',
-  messages: 'Messages',
-  schedule: 'Schedule',
-  roadmap: 'Roadmaps',
-  bookmarks: 'Bookmarks',
-  challenges: 'Challenges',
-  profile: 'Profile',
-  settings: 'Settings',
-};
 
 export function MobileNav({
   activeView,
   onSelectView,
   onOpenQuickTrade,
+  onOpenHowItWorks,
   pendingTradesCount,
   unreadMessagesCount,
   notifications,
@@ -57,6 +53,9 @@ export function MobileNav({
   onMarkAllNotificationsRead,
   activeUser,
   presence,
+  resolvedTheme,
+  themePreference,
+  onToggleTheme,
   onLogout,
 }: MobileNavProps) {
   const [moreOpen, setMoreOpen] = useState(false);
@@ -75,11 +74,11 @@ export function MobileNav({
     <>
       {/* Mobile Top Bar (hidden when full-screen Instagram-style Chat is open) */}
       {!hideChromeForChat && (
-        <header className="md:hidden sticky top-0 z-30 grid h-14 grid-cols-3 items-center border-b border-white/[0.08] bg-[#090D1E]/95 px-4 backdrop-blur-md">
+        <header className="md:hidden sticky top-0 z-30 flex h-14 items-center justify-between border-b border-white/[0.08] bg-[#090D1E]/95 px-4 backdrop-blur-md">
           <button
             type="button"
             onClick={() => navigate('discover')}
-            className="flex items-center gap-2 min-h-[44px] justify-self-start"
+            className="flex items-center gap-2 min-h-[44px]"
           >
             <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-violet-600 to-indigo-600">
               <ArrowLeftRight className="h-3.5 w-3.5 text-white" />
@@ -87,17 +86,14 @@ export function MobileNav({
             <span className="font-display text-sm font-bold text-white">SkillSwap</span>
           </button>
 
-          <span className="font-display text-sm font-semibold text-slate-200 truncate text-center">
-            {VIEW_TITLES[activeView]}
-          </span>
-
-          <div className="flex items-center justify-end justify-self-end">
+          <div className="flex items-center justify-end gap-2">
             <div className="relative">
               <button
                 type="button"
                 onClick={() => setNotifOpen((prev) => !prev)}
                 aria-label="Mobile notifications"
-                className="relative flex h-11 w-11 items-center justify-center rounded-full border border-white/10 bg-[#121833] text-slate-200 hover:border-violet-400/50 hover:text-white transition-colors"
+                data-testid="mobile-notifications-btn"
+                className="theme-icon-btn relative flex h-11 w-11 items-center justify-center rounded-full border border-white/10 bg-[#121833] text-slate-200 hover:border-violet-400/50 hover:text-white transition-colors"
               >
                 <Bell className="h-5 w-5" />
                 {totalBellBadge > 0 && (
@@ -155,6 +151,14 @@ export function MobileNav({
                 </div>
               )}
             </div>
+
+            <ThemeToggleButton
+              resolvedTheme={resolvedTheme}
+              themePreference={themePreference}
+              onToggle={onToggleTheme}
+              size="md"
+              testId="mobile-theme-toggle-btn"
+            />
           </div>
         </header>
       )}
@@ -315,7 +319,20 @@ export function MobileNav({
               })}
             </div>
 
-            <div className="pt-2 border-t border-white/[0.08]">
+            <div className="pt-2 border-t border-white/[0.08] space-y-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreOpen(false);
+                  onOpenHowItWorks();
+                }}
+                data-testid="mobile-how-it-works-btn"
+                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-violet-500/30 bg-violet-600/15 text-xs font-semibold text-violet-200 hover:bg-violet-600/25 transition-colors"
+              >
+                <HelpCircle className="h-4 w-4" />
+                <span>About &amp; How to Use This Site</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => {

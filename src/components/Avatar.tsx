@@ -51,9 +51,6 @@ export function Avatar({
     : availableNow
     ? 'bg-emerald-400'
     : null;
-  const dotTitle =
-    presenceLabel ?? (availableNow ? 'Available for sessions' : undefined);
-
   return (
     <div className="relative shrink-0">
       {showImage ? (
@@ -67,16 +64,15 @@ export function Avatar({
       ) : (
         <div
           aria-label={name}
-          className={`${SIZE_CLASSES[size]} flex items-center justify-center rounded-full bg-gradient-to-br from-violet-600/80 to-indigo-700/80 font-display font-semibold text-white ring-1 ring-white/15`}
+          className={`${SIZE_CLASSES[size]} flex items-center justify-center rounded-full bg-gradient-to-br from-violet-600 to-indigo-700 font-display font-semibold text-white ring-1 ring-white/15`}
         >
           {getInitials(name)}
         </div>
       )}
       {dotColor && (
         <span
-          title={dotTitle}
-          aria-label={dotTitle}
-          className={`absolute -bottom-0.5 -right-0.5 block h-3 w-3 rounded-full border-2 border-[#121833] ${dotColor}`}
+          aria-hidden="true"
+          className={`avatar-dot-border absolute -bottom-0.5 -right-0.5 block h-3 w-3 rounded-full border-2 border-[#121833] ${dotColor}`}
         />
       )}
     </div>

@@ -1,9 +1,10 @@
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AuthGate } from './components/AuthGate';
 import { BookmarksView, ChallengesView } from './components/BookmarksChallengesViews';
 import { DiscoverView } from './components/DiscoverView';
 import { ExchangeBuilderModal } from './components/ExchangeBuilderModal';
+import { HowItWorksModal } from './components/HowItWorksModal';
 import { MessagesView } from './components/MessagesView';
 import { MobileNav } from './components/MobileNav';
 import { ProfileDetailModal } from './components/ProfileDetailModal';
@@ -17,6 +18,15 @@ import { SKILL_CATEGORIES } from './data/seedData';
 import { useSkillSwapState } from './hooks/useSkillSwapState';
 import type { AppView, SkillCategory, UserProfile } from './types/skillswap';
 import { countUnreadForUser } from './utils/activityHelpers';
+import {
+  applyResolvedThemeToDocument,
+  getSystemPrefersDark,
+  readSavedThemePreference,
+  resolveTheme,
+  saveThemePreference,
+  toggleThemePreference,
+  type ThemePreference,
+} from './utils/theme';
 
 export default function App() {
   const store = useSkillSwapState();
@@ -27,7 +37,40 @@ export default function App() {
   const [inspectedProfile, setInspectedProfile] = useState<UserProfile | null>(null);
   const [exchangePartner, setExchangePartner] = useState<UserProfile | null>(null);
   const [exchangeOpen, setExchangeOpen] = useState(false);
+  const [howItWorksOpen, setHowItWorksOpen] = useState(false);
   const [focusedTradeId, setFocusedTradeId] = useState<string | null>(null);
+
+  const [themePreference, setThemePreference] = useState<ThemePreference>(() =>
+    readSavedThemePreference()
+  );
+  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() =>
+    getSystemPrefersDark()
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e: MediaQueryListEvent) => setSystemPrefersDark(e.matches);
+    setSystemPrefersDark(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  const resolvedTheme = resolveTheme(themePreference, systemPrefersDark);
+
+  useEffect(() => {
+    applyResolvedThemeToDocument(resolvedTheme);
+  }, [resolvedTheme]);
+
+  const selectThemePreference = (nextPref: ThemePreference) => {
+    setThemePreference(nextPref);
+    saveThemePreference(nextPref);
+  };
+
+  const toggleTheme = () => {
+    const nextPref = toggleThemePreference(themePreference, systemPrefersDark);
+    selectThemePreference(nextPref);
+  };
 
   const navigateToView = (view: AppView) => {
     if (view !== 'messages') {
@@ -102,21 +145,21 @@ export default function App() {
       {store.toasts.map((toast) => (
         <div
           key={toast.id}
-          className="flex items-center gap-2.5 rounded-2xl border border-white/10 bg-[#141C3B]/95 px-4 py-3 text-xs font-medium text-white shadow-xl backdrop-blur-md"
+          className="flex items-center gap-2.5 rounded-2xl border border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#141C3B]/95 px-4 py-3 text-xs font-medium text-slate-900 dark:text-white shadow-xl backdrop-blur-md"
         >
           {toast.type === 'success' ? (
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
           ) : toast.type === 'error' ? (
-            <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+            <AlertCircle className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
           ) : (
-            <Info className="h-4 w-4 shrink-0 text-violet-300" />
+            <Info className="h-4 w-4 shrink-0 text-violet-600 dark:text-violet-300" />
           )}
           <span className="flex-1">{toast.message}</span>
           <button
             type="button"
             onClick={() => store.dismissToast(toast.id)}
             aria-label="Dismiss notification"
-            className="text-slate-400 hover:text-white"
+            className="text-slate-400 hover:text-slate-700 dark:hover:text-white"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -142,6 +185,9 @@ export default function App() {
         <AuthGate
           onLogin={store.loginWithUsername}
           onSignup={store.signupWithUsername}
+          resolvedTheme={resolvedTheme}
+          themePreference={themePreference}
+          onToggleTheme={toggleTheme}
         />
         {toastStack}
       </>
@@ -154,6 +200,7 @@ export default function App() {
       <Sidebar
         activeView={activeView}
         onSelectView={navigateToView}
+        onOpenHowItWorks={() => setHowItWorksOpen(true)}
         selectedCategory={selectedCategory}
         onSelectCategory={setSelectedCategory}
         categoryCounts={categoryCounts}
@@ -161,6 +208,9 @@ export default function App() {
         unreadMessagesCount={unreadMessagesCount}
         activeUser={store.activeUser}
         presence={activeUserPresence}
+        resolvedTheme={resolvedTheme}
+        themePreference={themePreference}
+        onToggleTheme={toggleTheme}
         onLogout={store.logout}
       />
 
@@ -169,6 +219,7 @@ export default function App() {
         activeView={activeView}
         onSelectView={navigateToView}
         onOpenQuickTrade={() => openQuickTrade()}
+        onOpenHowItWorks={() => setHowItWorksOpen(true)}
         pendingTradesCount={pendingTradesCount}
         unreadMessagesCount={unreadMessagesCount}
         notifications={store.notifications}
@@ -177,6 +228,9 @@ export default function App() {
         onMarkAllNotificationsRead={store.markAllNotificationsRead}
         activeUser={store.activeUser}
         presence={activeUserPresence}
+        resolvedTheme={resolvedTheme}
+        themePreference={themePreference}
+        onToggleTheme={toggleTheme}
         onLogout={store.logout}
       />
 
@@ -208,6 +262,9 @@ export default function App() {
               onOpenTrades={() => navigateToView('trades')}
               onOpenMessages={() => navigateToView('messages')}
               onOpenSchedule={() => navigateToView('schedule')}
+              resolvedTheme={resolvedTheme}
+              themePreference={themePreference}
+              onToggleTheme={toggleTheme}
             />
           )}
 
@@ -240,10 +297,12 @@ export default function App() {
               trades={store.trades}
               conversations={store.conversations}
               messages={store.messages}
+              typingByConversation={store.typingByConversation}
               initialTradeId={focusedTradeId}
               getPresence={store.getPresence}
               onBack={() => navigateToView(lastNonMessageView)}
               onSendMessage={store.sendMessage}
+              onTypingChange={store.sendTypingIndicator}
               onMarkConversationRead={store.markConversationRead}
               onProposeSession={store.proposeSession}
             />
@@ -298,6 +357,7 @@ export default function App() {
               activeUser={store.activeUser}
               presence={activeUserPresence}
               onSave={store.updateProfile}
+              onOpenHowItWorks={() => setHowItWorksOpen(true)}
             />
           )}
 
@@ -309,6 +369,9 @@ export default function App() {
               reports={store.reports}
               notificationPrefs={store.notificationPrefs}
               onUpdatePrefs={store.updateNotificationPrefs}
+              themePreference={themePreference}
+              resolvedTheme={resolvedTheme}
+              onSelectThemePreference={selectThemePreference}
               onUnblockUser={store.toggleBlockUser}
               onLogout={store.logout}
             />
@@ -349,12 +412,22 @@ export default function App() {
           activeUser={store.activeUser}
           candidates={store.profiles}
           initialPartner={exchangePartner}
+          getPresence={store.getPresence}
           onClose={() => setExchangeOpen(false)}
           onSubmit={async (payload) => {
             await store.createExchangeRequest(payload);
             setExchangeOpen(false);
             navigateToView('trades');
           }}
+        />
+      )}
+
+      {/* How SkillSwap Works Modal */}
+      {howItWorksOpen && (
+        <HowItWorksModal
+          onClose={() => setHowItWorksOpen(false)}
+          onGoToProfile={() => navigateToView('profile')}
+          onGoToDiscover={() => navigateToView('discover')}
         />
       )}
 

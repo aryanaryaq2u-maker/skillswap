@@ -84,9 +84,6 @@ export function BookmarksView({
                       <p className="text-xs text-violet-300 truncate">
                         Teaches {p.teachingSkills.map((s) => s.name).join(', ') || 'General skills'}
                       </p>
-                      <p className={`text-[11px] font-medium ${presence.textClass}`}>
-                        {presence.label}
-                      </p>
                     </div>
                   </div>
                   <div className="flex flex-col items-end gap-1 shrink-0">

@@ -17,6 +17,8 @@ import {
   validateSignupInputs,
   validateUsername,
 } from '../utils/authValidation';
+import type { ResolvedTheme, ThemePreference } from '../utils/theme';
+import { ThemeToggleButton } from './ThemeToggleButton';
 
 interface AuthGateProps {
   onLogin: (username: string, password: string) => Promise<{ error?: string }>;
@@ -26,9 +28,18 @@ interface AuthGateProps {
     confirmPassword: string;
     displayName?: string;
   }) => Promise<{ error?: string }>;
+  resolvedTheme: ResolvedTheme;
+  themePreference: ThemePreference;
+  onToggleTheme: () => void;
 }
 
-export function AuthGate({ onLogin, onSignup }: AuthGateProps) {
+export function AuthGate({
+  onLogin,
+  onSignup,
+  resolvedTheme,
+  themePreference,
+  onToggleTheme,
+}: AuthGateProps) {
   const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -96,6 +107,15 @@ export function AuthGate({ onLogin, onSignup }: AuthGateProps) {
 
   return (
     <div className="min-h-dvh w-full overflow-x-hidden bg-gradient-to-br from-[#090D1E] via-[#0C1127] to-[#111633] text-slate-100 flex flex-col justify-between px-4 py-6 sm:px-8 sm:py-8 lg:px-12 lg:py-10">
+      <div className="mx-auto w-full max-w-xl lg:max-w-5xl flex justify-end mb-2">
+        <ThemeToggleButton
+          resolvedTheme={resolvedTheme}
+          themePreference={themePreference}
+          onToggle={onToggleTheme}
+          size="sm"
+          testId="auth-theme-toggle-btn"
+        />
+      </div>
       <div className="mx-auto w-full max-w-xl lg:max-w-5xl flex-1 flex items-center justify-center">
         <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-7 sm:gap-9 lg:gap-10 items-center">
           {/* Brand & Value Proposition — centered on mobile & portrait tablet, split on landscape tablet & desktop */}
@@ -113,7 +133,7 @@ export function AuthGate({ onLogin, onSignup }: AuthGateProps) {
               <h1 className="font-display text-2xl sm:text-4xl lg:text-[40px] font-bold tracking-tight text-white leading-[1.12] [text-wrap:balance]">
                 Trade skills directly.
                 <br />
-                <span className="bg-gradient-to-r from-violet-300 via-indigo-200 to-white bg-clip-text text-transparent">
+                <span className="hero-gradient-text bg-gradient-to-r from-violet-300 via-indigo-200 to-white bg-clip-text text-transparent">
                   Zero email clutter.
                 </span>
               </h1>

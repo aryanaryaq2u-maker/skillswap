@@ -1396,6 +1396,35 @@ Use realistic steps, no paid-resource requirement, and keep the plan aligned to 
         }
       }, 25_000);
 
+      ws.on('message', (raw) => {
+        try {
+          const parsed = JSON.parse(String(raw)) as {
+            type?: string;
+            payload?: { conversationId?: string; isTyping?: boolean };
+            targetUserIds?: string[];
+          };
+          if (parsed?.type === 'typing:update' && parsed.payload?.conversationId) {
+            const targetIds = Array.isArray(parsed.targetUserIds)
+              ? parsed.targetUserIds.map(String).filter(Boolean)
+              : [];
+            if (targetIds.length > 0) {
+              broadcastWsEvent(
+                'typing:update',
+                {
+                  conversationId: String(parsed.payload.conversationId),
+                  userId: verified.profileId,
+                  isTyping: Boolean(parsed.payload.isTyping),
+                },
+                targetIds,
+                verified.profileId
+              );
+            }
+          }
+        } catch {
+          // Ignore malformed WS client frames
+        }
+      });
+
       ws.on('close', () => {
         clearInterval(heartbeat);
         unregisterWsClient(verified.profileId, ws);
