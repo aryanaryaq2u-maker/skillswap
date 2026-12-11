@@ -5,7 +5,6 @@ import fs from 'fs';
 import http from 'http';
 import os from 'os';
 import path from 'path';
-import { GoogleGenAI, Type } from '@google/genai';
 import { WebSocket, WebSocketServer } from 'ws';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -208,19 +207,62 @@ function verifySessionToken(token: string): SessionTokenPayload | null {
   }
 }
 
-function getGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+function getGroqConfig(): { apiKey: string; model: string } | null {
+  const apiKey = (process.env.GROQ_API_KEY || '').trim();
+  if (!apiKey || apiKey === 'MY_GROQ_API_KEY') {
     return null;
   }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
+  const model = (process.env.GROQ_MODEL || 'llama-3.3-70b-versatile').trim();
+  return { apiKey, model };
+}
+
+async function callGroqChat(params: {
+  systemPrompt: string;
+  userPrompt: string;
+  jsonMode?: boolean;
+  temperature?: number;
+  maxTokens?: number;
+}): Promise<string> {
+  const cfg = getGroqConfig();
+  if (!cfg) {
+    throw new Error('GROQ_API_KEY is not configured.');
+  }
+
+  const body: Record<string, unknown> = {
+    model: cfg.model,
+    messages: [
+      { role: 'system', content: params.systemPrompt },
+      { role: 'user', content: params.userPrompt },
+    ],
+    temperature: params.temperature ?? 0.3,
+    max_tokens: params.maxTokens ?? 1200,
+  };
+  if (params.jsonMode) {
+    body.response_format = { type: 'json_object' };
+  }
+
+  const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${cfg.apiKey}`,
     },
+    body: JSON.stringify(body),
   });
+
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => '');
+    throw new Error(`Groq API error (${resp.status})${errText ? `: ${errText.slice(0, 180)}` : ''}`);
+  }
+
+  const json = (await resp.json()) as {
+    choices?: Array<{ message?: { content?: string | null } }>;
+  };
+  const content = json.choices?.[0]?.message?.content?.trim() ?? '';
+  if (!content) {
+    throw new Error('Groq API returned an empty response.');
+  }
+  return content;
 }
 
 function getSupabaseServerConfig() {
@@ -578,13 +620,11 @@ async function startServer() {
 
   app.get('/api/health', async (_req, res) => {
     const sb = getSupabaseServerConfig();
-    const geminiConfigured = Boolean(
-      process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
-    );
+    const groqConfigured = Boolean(getGroqConfig());
     res.json({
       ok: true,
       supabaseConfigured: sb.configured,
-      geminiConfigured,
+      groqConfigured,
     });
   });
 
@@ -1178,12 +1218,11 @@ async function startServer() {
   }
 
   // ---------------------------------------------------------------------------
-  // Server-Side Gemini AI Routes
+  // Server-Side Groq AI Routes
   // ---------------------------------------------------------------------------
   app.post('/api/ai/match-explain', async (req, res) => {
-    const ai = getGeminiClient();
-    if (!ai) {
-      res.json({ fallback: true, error: 'GEMINI_API_KEY is not configured.' });
+    if (!getGroqConfig()) {
+      res.json({ fallback: true, error: 'GROQ_API_KEY is not configured.' });
       return;
     }
 
@@ -1193,8 +1232,18 @@ async function startServer() {
       return;
     }
 
-    const prompt = `You are SkillSwap's matching assistant. Compare two user profiles and explain whether a reciprocal skill exchange may be useful.
+    const prompt = `Compare two user profiles and explain whether a reciprocal skill exchange may be useful.
 Do not invent skills, availability, experience or ratings. If reciprocal fit is missing, say so clearly.
+
+Return strict JSON matching this schema:
+{
+  "matchStrength": "strong" | "possible" | "weak",
+  "sharedLearningFit": string[],
+  "reciprocalFit": string[],
+  "availabilityFit": "overlap" | "unknown" | "mismatch",
+  "reasons": string[],
+  "questionsToConfirm": string[]
+}
 
 Current User: ${JSON.stringify({
       name: currentUser.displayName,
@@ -1215,26 +1264,15 @@ Candidate: ${JSON.stringify({
     })}`;
 
     try {
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: prompt,
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              matchStrength: { type: Type.STRING, description: 'strong, possible, or weak' },
-              sharedLearningFit: { type: Type.ARRAY, items: { type: Type.STRING } },
-              reciprocalFit: { type: Type.ARRAY, items: { type: Type.STRING } },
-              availabilityFit: { type: Type.STRING, description: 'overlap, unknown, or mismatch' },
-              reasons: { type: Type.ARRAY, items: { type: Type.STRING } },
-              questionsToConfirm: { type: Type.ARRAY, items: { type: Type.STRING } },
-            },
-          },
-        },
+      const text = await callGroqChat({
+        systemPrompt:
+          "You are SkillSwap's matching assistant. Output valid JSON only with no markdown or commentary.",
+        userPrompt: prompt,
+        jsonMode: true,
+        temperature: 0.2,
       });
 
-      const parsed = JSON.parse((response.text ?? '{}').trim());
+      const parsed = JSON.parse(text);
       res.json({ data: parsed });
     } catch (err) {
       res.json({
@@ -1245,9 +1283,8 @@ Candidate: ${JSON.stringify({
   });
 
   app.post('/api/ai/roadmap', async (req, res) => {
-    const ai = getGeminiClient();
-    if (!ai) {
-      res.json({ fallback: true, error: 'GEMINI_API_KEY is not configured.' });
+    if (!getGroqConfig()) {
+      res.json({ fallback: true, error: 'GROQ_API_KEY is not configured.' });
       return;
     }
 
@@ -1257,41 +1294,37 @@ Candidate: ${JSON.stringify({
       return;
     }
 
-    const prompt = `Create a practical beginner-friendly learning roadmap.
+    const prompt = `Create a practical beginner-friendly 4-week learning roadmap.
 Input: skill=${String(skill)}, current level=${String(level || 'Beginner')}, target outcome=${String(goal)}, time per week=${String(hours || 3)} hours.
-Use realistic steps, no paid-resource requirement, and keep the plan aligned to the user's time. Do not claim certification.`;
+Use realistic steps, no paid-resource requirement, and keep the plan aligned to the user's time. Do not claim certification.
+
+Return strict JSON matching this schema:
+{
+  "title": string,
+  "durationWeeks": number,
+  "milestones": [
+    {
+      "week": number,
+      "title": string,
+      "tasks": string[],
+      "successCheck": string
+    }
+  ],
+  "firstSessionPlan": string[],
+  "disclaimer": string
+}`;
 
     try {
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: prompt,
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              title: { type: Type.STRING },
-              durationWeeks: { type: Type.INTEGER },
-              milestones: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    week: { type: Type.INTEGER },
-                    title: { type: Type.STRING },
-                    tasks: { type: Type.ARRAY, items: { type: Type.STRING } },
-                    successCheck: { type: Type.STRING },
-                  },
-                },
-              },
-              firstSessionPlan: { type: Type.ARRAY, items: { type: Type.STRING } },
-              disclaimer: { type: Type.STRING },
-            },
-          },
-        },
+      const text = await callGroqChat({
+        systemPrompt:
+          'You are SkillSwap curriculum planner. Output valid JSON only with no markdown fences.',
+        userPrompt: prompt,
+        jsonMode: true,
+        temperature: 0.3,
+        maxTokens: 1600,
       });
 
-      const parsed = JSON.parse((response.text ?? '{}').trim());
+      const parsed = JSON.parse(text);
       res.json({ data: parsed });
     } catch (err) {
       res.json({
@@ -1302,9 +1335,8 @@ Use realistic steps, no paid-resource requirement, and keep the plan aligned to 
   });
 
   app.post('/api/ai/bio', async (req, res) => {
-    const ai = getGeminiClient();
-    if (!ai) {
-      res.json({ fallback: true, error: 'GEMINI_API_KEY is not configured.' });
+    if (!getGroqConfig()) {
+      res.json({ fallback: true, error: 'GROQ_API_KEY is not configured.' });
       return;
     }
 
@@ -1317,16 +1349,16 @@ Use realistic steps, no paid-resource requirement, and keep the plan aligned to 
     const prompt = `Rewrite the user's profile details into a friendly 2-3 sentence SkillSwap bio. Use only the supplied information. Do not invent qualifications, years of experience or achievements. Keep the tone welcoming and honest. Input: ${JSON.stringify(profileDetails)}`;
 
     try {
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: prompt,
-        config: {
-          systemInstruction:
-            'Return plain text only (2-3 concise sentences). Never invent credentials.',
-        },
+      const bio = await callGroqChat({
+        systemPrompt:
+          'Return plain text only (2-3 concise sentences, no quotes or markdown). Never invent credentials.',
+        userPrompt: prompt,
+        jsonMode: false,
+        temperature: 0.4,
+        maxTokens: 300,
       });
 
-      res.json({ bio: (response.text ?? '').trim() });
+      res.json({ bio: bio.replace(/^["']|["']$/g, '').trim() });
     } catch (err) {
       res.json({
         fallback: true,

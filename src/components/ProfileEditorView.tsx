@@ -2,9 +2,11 @@ import {
   Camera,
   Check,
   Clock,
+  Download,
   HelpCircle,
   Moon,
   Plus,
+  Smartphone,
   Sparkles,
   Sun,
   Sunrise,
@@ -47,6 +49,10 @@ interface ProfileEditorViewProps {
   presence: PresenceStatusInfo;
   onSave: (profile: UserProfile) => void;
   onOpenHowItWorks?: () => void;
+  showInstallOption?: boolean;
+  isInstallable?: boolean;
+  isIOS?: boolean;
+  onInstallApp?: () => void;
 }
 
 const CATEGORY_HINTS: Record<EditableSkillCategory, string> = {
@@ -72,6 +78,10 @@ export function ProfileEditorView({
   presence,
   onSave,
   onOpenHowItWorks,
+  showInstallOption,
+  isInstallable,
+  isIOS,
+  onInstallApp,
 }: ProfileEditorViewProps) {
   const [form, setForm] = useState<UserProfile>(() => ({
     ...activeUser,
@@ -336,6 +346,41 @@ export function ProfileEditorView({
           </div>
         )}
       </div>
+
+      {showInstallOption && onInstallApp && (
+        <section
+          data-testid="profile-pwa-install-card"
+          className="rounded-2xl border border-violet-500/30 bg-[#121833] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+        >
+          <div className="flex items-start sm:items-center gap-3.5">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-violet-600/20 text-violet-300">
+              <Smartphone className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="font-display text-sm font-semibold text-white">
+                Install SkillSwap App
+              </h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                {isInstallable
+                  ? 'Add SkillSwap to your device for faster access and offline support.'
+                  : isIOS
+                  ? 'Add SkillSwap to your iPhone or iPad home screen from Safari.'
+                  : 'Install SkillSwap on your desktop or mobile home screen for app-like access.'}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onInstallApp}
+            data-testid="profile-install-app-btn"
+            className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-2 rounded-full bg-gradient-to-r from-violet-600 to-indigo-600 px-5 text-xs font-semibold text-white shadow-md shadow-violet-950/40 hover:from-violet-500 hover:to-indigo-500 transition-all"
+          >
+            <Download className="h-4 w-4" />
+            <span>Install App</span>
+          </button>
+        </section>
+      )}
 
       {/* Basic Info & Profile Picture */}
       <section className="rounded-2xl border border-white/[0.08] bg-[#121833] p-5 space-y-5">

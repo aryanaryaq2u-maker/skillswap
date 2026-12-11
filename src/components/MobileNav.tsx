@@ -4,6 +4,7 @@ import {
   Bookmark,
   Calendar,
   Compass,
+  Download,
   HelpCircle,
   LogOut,
   Map,
@@ -37,6 +38,8 @@ interface MobileNavProps {
   resolvedTheme: ResolvedTheme;
   themePreference: ThemePreference;
   onToggleTheme: () => void;
+  showInstallOption?: boolean;
+  onInstallApp?: () => void;
   onLogout: () => void;
 }
 
@@ -56,6 +59,8 @@ export function MobileNav({
   resolvedTheme,
   themePreference,
   onToggleTheme,
+  showInstallOption,
+  onInstallApp,
   onLogout,
 }: MobileNavProps) {
   const [moreOpen, setMoreOpen] = useState(false);
@@ -327,6 +332,21 @@ export function MobileNav({
             </div>
 
             <div className="pt-2 border-t border-white/[0.08] space-y-2">
+              {showInstallOption && onInstallApp && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    onInstallApp();
+                  }}
+                  data-testid="mobile-profile-install-btn"
+                  className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 text-xs font-semibold text-white shadow-sm hover:from-violet-500 hover:to-indigo-500 transition-all"
+                >
+                  <Download className="h-4 w-4" />
+                  <span>Install SkillSwap App</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => {

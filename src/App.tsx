@@ -7,6 +7,7 @@ import { ExchangeBuilderModal } from './components/ExchangeBuilderModal';
 import { HowItWorksModal } from './components/HowItWorksModal';
 import { MessagesView } from './components/MessagesView';
 import { MobileNav } from './components/MobileNav';
+import { PWAInstallModal } from './components/PWAInstallModal';
 import { ProfileDetailModal } from './components/ProfileDetailModal';
 import { ProfileEditorView } from './components/ProfileEditorView';
 import { RoadmapView } from './components/RoadmapView';
@@ -15,6 +16,7 @@ import { SettingsView } from './components/SettingsView';
 import { Sidebar } from './components/Sidebar';
 import { TradesView } from './components/TradesView';
 import { SKILL_CATEGORIES } from './data/seedData';
+import { usePWAInstall } from './hooks/usePWAInstall';
 import { useSkillSwapState } from './hooks/useSkillSwapState';
 import type { AppView, SkillCategory, UserProfile } from './types/skillswap';
 import { countUnreadForUser } from './utils/activityHelpers';
@@ -31,6 +33,8 @@ import {
 export default function App() {
   const store = useSkillSwapState();
 
+  const pwa = usePWAInstall();
+
   const [activeView, setActiveView] = useState<AppView>('discover');
   const [lastNonMessageView, setLastNonMessageView] = useState<AppView>('discover');
   const [selectedCategory, setSelectedCategory] = useState<SkillCategory>('All Skills');
@@ -38,6 +42,8 @@ export default function App() {
   const [exchangePartner, setExchangePartner] = useState<UserProfile | null>(null);
   const [exchangeOpen, setExchangeOpen] = useState(false);
   const [howItWorksOpen, setHowItWorksOpen] = useState(false);
+  const [installGuideOpen, setInstallGuideOpen] = useState(false);
+  const [welcomeDismissedInSession, setWelcomeDismissedInSession] = useState(false);
   const [focusedTradeId, setFocusedTradeId] = useState<string | null>(null);
 
   const [themePreference, setThemePreference] = useState<ThemePreference>(() =>
@@ -137,6 +143,33 @@ export default function App() {
     setExchangeOpen(true);
   };
 
+  const handleProfileInstallClick = async () => {
+    const outcome = await pwa.install();
+    if (outcome === 'manual') {
+      setInstallGuideOpen(true);
+    }
+  };
+
+  const showWelcomeModal = pwa.showWelcomePopup && !welcomeDismissedInSession;
+  const pwaModal = showWelcomeModal ? (
+    <PWAInstallModal
+      mode="welcome"
+      isInstallable={pwa.isInstallable}
+      isIOS={pwa.isIOS}
+      onInstall={pwa.install}
+      onContinueInWeb={pwa.continueInWeb}
+      onClose={() => setWelcomeDismissedInSession(true)}
+    />
+  ) : installGuideOpen ? (
+    <PWAInstallModal
+      mode="guide"
+      isInstallable={pwa.isInstallable}
+      isIOS={pwa.isIOS}
+      onInstall={pwa.install}
+      onClose={() => setInstallGuideOpen(false)}
+    />
+  ) : null;
+
   const toastStack = (
     <div
       aria-live="polite"
@@ -189,6 +222,7 @@ export default function App() {
           themePreference={themePreference}
           onToggleTheme={toggleTheme}
         />
+        {pwaModal}
         {toastStack}
       </>
     );
@@ -231,12 +265,14 @@ export default function App() {
         resolvedTheme={resolvedTheme}
         themePreference={themePreference}
         onToggleTheme={toggleTheme}
+        showInstallOption={!pwa.isInstalled}
+        onInstallApp={handleProfileInstallClick}
         onLogout={store.logout}
       />
 
       {/* Main Content Area (padded bottom on mobile for fixed bottom nav) */}
       <main
-        className={`flex-1 min-w-0 px-4 py-5 sm:px-6 lg:px-8 overflow-x-hidden ${
+        className={`flex-1 min-w-0 px-4 py-5 sm:px-6 lg:px-8 overflow-x-clip ${
           activeView === 'messages' ? 'pb-0 md:pb-8' : 'pb-24 md:pb-8'
         }`}
       >
@@ -358,6 +394,10 @@ export default function App() {
               presence={activeUserPresence}
               onSave={store.updateProfile}
               onOpenHowItWorks={() => setHowItWorksOpen(true)}
+              showInstallOption={!pwa.isInstalled}
+              isInstallable={pwa.isInstallable}
+              isIOS={pwa.isIOS}
+              onInstallApp={handleProfileInstallClick}
             />
           )}
 
@@ -431,6 +471,7 @@ export default function App() {
         />
       )}
 
+      {pwaModal}
       {toastStack}
     </div>
   );

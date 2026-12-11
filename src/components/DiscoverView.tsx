@@ -8,7 +8,7 @@ import {
   Star,
   X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { EDITABLE_SKILL_CATEGORIES } from '../data/seedData';
 import type {
   ActivityNotification,
@@ -16,6 +16,11 @@ import type {
   SkillCategory,
   UserProfile,
 } from '../types/skillswap';
+import {
+  INITIAL_DISCOVER_SCROLL_STATE,
+  computeDiscoverScrollState,
+  type DiscoverScrollState,
+} from '../utils/discoverScroll';
 import { computeMatchScore, filterProfiles } from '../utils/matching';
 import type { PresenceStatusInfo } from '../utils/presence';
 import type { ResolvedTheme, ThemePreference } from '../utils/theme';
@@ -79,6 +84,43 @@ export function DiscoverView({
   const [strongMatchesOnly, setStrongMatchesOnly] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
 
+  const scrollStateRef = useRef<DiscoverScrollState>(INITIAL_DISCOVER_SCROLL_STATE);
+  const [scrollUi, setScrollUi] = useState<{
+    heroHidden: boolean;
+    searchHidden: boolean;
+    isScrolled: boolean;
+  }>({
+    heroHidden: false,
+    searchHidden: false,
+    isScrolled: false,
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleScroll = () => {
+      const next = computeDiscoverScrollState(scrollStateRef.current, {
+        scrollY: window.scrollY || window.pageYOffset || 0,
+        now: Date.now(),
+      });
+      const prev = scrollStateRef.current;
+      scrollStateRef.current = next;
+      if (
+        next.heroHidden !== prev.heroHidden ||
+        next.searchHidden !== prev.searchHidden ||
+        next.isScrolled !== prev.isScrolled
+      ) {
+        setScrollUi({
+          heroHidden: next.heroHidden,
+          searchHidden: next.searchHidden,
+          isScrolled: next.isScrolled,
+        });
+      }
+    };
+
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => window.removeEventListener('scroll', handleScroll);
+  }, []);
+
   const rankedProfiles = useMemo(() => {
     const filtered = filterProfiles(profiles, {
       currentUserId: activeUser.id,
@@ -137,8 +179,17 @@ export function DiscoverView({
         className="pointer-events-none absolute -top-10 left-1/4 h-72 w-2/3 rounded-full bg-violet-700/15 blur-3xl"
       />
 
-      {/* Desktop Header Bar */}
-      <div className="relative flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      {/* Scroll-Aware Sticky Search & Action Header Bar */}
+      <div
+        data-testid="discover-search-bar"
+        className={`sticky top-14 md:top-2 z-20 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between rounded-2xl border transition-all duration-200 ${
+          scrollUi.searchHidden
+            ? '-translate-y-full opacity-0 pointer-events-none border-transparent bg-transparent'
+            : scrollUi.isScrolled
+            ? 'translate-y-0 opacity-100 border-white/10 bg-[#0B1024]/95 px-3 py-2.5 shadow-xl backdrop-blur-md'
+            : 'translate-y-0 opacity-100 border-transparent bg-transparent'
+        }`}
+      >
         <div className="relative flex-1 max-w-md">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
@@ -280,8 +331,16 @@ export function DiscoverView({
         </div>
       </div>
 
-      {/* Hero Heading & Current User Reciprocal Context */}
-      <div className="relative flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between pt-1">
+      {/* Hero Heading & Current User Reciprocal Context (removed when scrolling to profile details) */}
+      <div
+        data-testid="discover-hero-section"
+        aria-hidden={scrollUi.heroHidden}
+        className={
+          scrollUi.heroHidden
+            ? 'hidden'
+            : 'relative flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between pt-1'
+        }
+      >
         <div className="space-y-2 max-w-2xl">
           <h1 className="font-display text-3xl sm:text-4xl lg:text-[42px] font-bold tracking-tight text-white leading-[1.12] [text-wrap:balance]">
             Trade skills.
