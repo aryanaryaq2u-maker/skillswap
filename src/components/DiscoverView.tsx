@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { EDITABLE_SKILL_CATEGORIES } from '../data/seedData';
 import type {
   ActivityNotification,
   MatchExplanation,
@@ -315,19 +316,11 @@ export function DiscoverView({
           </p>
         </div>
 
-        {/* Mobile Quick Profile Completion / Filter Hint */}
+        {/* Partner Match Count */}
         <div className="flex items-center gap-3 text-xs text-slate-400 tabular-nums">
           <span>
             {rankedProfiles.length} {rankedProfiles.length === 1 ? 'partner' : 'partners'} matched
           </span>
-          <span aria-hidden="true">·</span>
-          <button
-            type="button"
-            onClick={onOpenProfileEditor}
-            className="text-slate-300 hover:text-white underline underline-offset-4"
-          >
-            Profile {activeUser.profileComplete}% complete
-          </button>
         </div>
       </div>
 
@@ -404,13 +397,11 @@ export function DiscoverView({
           className="md:hidden min-h-[38px] rounded-full border border-white/10 bg-[#121833] px-3.5 text-xs font-medium text-slate-200 focus:border-violet-500 focus:outline-none"
         >
           <option value="All Skills">Category: All</option>
-          <option value="Design">Design</option>
-          <option value="Guitar">Guitar</option>
-          <option value="Spanish">Spanish</option>
-          <option value="Coding">Coding</option>
-          <option value="Video Editing">Video Editing</option>
-          <option value="Mathematics">Mathematics</option>
-          <option value="Excel">Excel</option>
+          {EDITABLE_SKILL_CATEGORIES.map((cat) => (
+            <option key={cat} value={cat}>
+              {cat}
+            </option>
+          ))}
         </select>
 
         {hasActiveFilters && (

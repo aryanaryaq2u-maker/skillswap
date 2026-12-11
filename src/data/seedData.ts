@@ -1,14 +1,26 @@
-import type { SkillCategory, UserProfile } from '../types/skillswap';
+import type { EditableSkillCategory, SkillCategory, UserProfile } from '../types/skillswap';
+
+export const EDITABLE_SKILL_CATEGORIES: EditableSkillCategory[] = [
+  'Technology',
+  'Design',
+  'Education',
+  'Music',
+  'Languages',
+  'Business',
+  'Marketing',
+  'Arts & Crafts',
+  'Sports & Fitness',
+  'Cooking',
+  'Photography',
+  'Writing',
+  'Personal Development',
+  'Finance',
+  'Other',
+];
 
 export const SKILL_CATEGORIES: SkillCategory[] = [
   'All Skills',
-  'Design',
-  'Guitar',
-  'Spanish',
-  'Coding',
-  'Video Editing',
-  'Mathematics',
-  'Excel',
+  ...EDITABLE_SKILL_CATEGORIES,
 ];
 
 export const AVAILABILITY_SLOTS = [

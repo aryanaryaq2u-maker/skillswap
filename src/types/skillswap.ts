@@ -4,19 +4,28 @@ export type SessionFormat = 'online' | 'in-person';
 
 export type LocationVisibility = 'city' | 'region' | 'hidden';
 
-export type SkillCategory =
-  | 'All Skills'
+export type EditableSkillCategory =
+  | 'Technology'
   | 'Design'
-  | 'Guitar'
-  | 'Spanish'
-  | 'Coding'
-  | 'Video Editing'
-  | 'Mathematics'
-  | 'Excel';
+  | 'Education'
+  | 'Music'
+  | 'Languages'
+  | 'Business'
+  | 'Marketing'
+  | 'Arts & Crafts'
+  | 'Sports & Fitness'
+  | 'Cooking'
+  | 'Photography'
+  | 'Writing'
+  | 'Personal Development'
+  | 'Finance'
+  | 'Other';
+
+export type SkillCategory = 'All Skills' | EditableSkillCategory;
 
 export interface SkillItem {
   name: string;
-  category: Exclude<SkillCategory, 'All Skills'>;
+  category: EditableSkillCategory | (string & {});
   level: ProficiencyLevel;
   specialization?: string;
 }

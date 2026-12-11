@@ -19,7 +19,7 @@ const STEPS = [
   {
     icon: UserCircle,
     title: '1. Set Up Your Teaching & Learning Skills',
-    body: 'Open Profile, pick a category (Design, Guitar, Spanish, Coding, Video Editing, Mathematics, or Excel), write your specialization, and list what you want to learn.',
+    body: 'Open Profile, pick a category (Technology, Design, Education, Music, Languages, Business, Photography, and more), write your specialization, and list what you want to learn.',
   },
   {
     icon: Compass,

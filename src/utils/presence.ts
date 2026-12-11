@@ -1,4 +1,4 @@
-import type { PresenceState, SkillCategory } from '../types/skillswap';
+import type { EditableSkillCategory, PresenceState } from '../types/skillswap';
 
 export const RECENTLY_SEEN_WINDOW_MS = 15 * 60 * 1000;
 
@@ -12,7 +12,7 @@ export interface PresenceStatusInfo {
 }
 
 export function formatSkillDisplayName(
-  category: Exclude<SkillCategory, 'All Skills'>,
+  category: EditableSkillCategory | (string & {}),
   specialization?: string
 ): string {
   const cleanSpec = (specialization ?? '').trim();

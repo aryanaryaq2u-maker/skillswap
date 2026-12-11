@@ -1,5 +1,15 @@
-import { ArrowLeftRight, Calendar, Check, Clock, Sparkles, Users, Video, X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowLeftRight,
+  Calendar,
+  Check,
+  Clock,
+  Search,
+  Sparkles,
+  Users,
+  Video,
+  X,
+} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SessionFormat, UserProfile } from '../types/skillswap';
 import { computeMatchScore } from '../utils/matching';
 import type { PresenceStatusInfo } from '../utils/presence';
@@ -40,9 +50,38 @@ export function ExchangeBuilderModal({
   const [partnerId, setPartnerId] = useState<string>(
     initialPartner?.id ?? availablePartners[0]?.id ?? ''
   );
+  const [partnerSearchOpen, setPartnerSearchOpen] = useState(false);
+  const [partnerQuery, setPartnerQuery] = useState('');
+  const partnerSearchInputRef = useRef<HTMLInputElement | null>(null);
 
   const selectedPartner =
     availablePartners.find((p) => p.id === partnerId) ?? availablePartners[0];
+
+  const filteredPartners = useMemo(() => {
+    const q = partnerQuery.trim().toLowerCase();
+    const list = q
+      ? availablePartners.filter((p) => {
+          const haystack = [
+            p.displayName,
+            p.username,
+            p.locationLabel,
+            ...p.teachingSkills.map((s) => `${s.name} ${s.category}`),
+            ...p.learningSkills.map((s) => `${s.name} ${s.category}`),
+          ]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase();
+          return haystack.includes(q);
+        })
+      : availablePartners;
+    return list;
+  }, [availablePartners, partnerQuery]);
+
+  useEffect(() => {
+    if (partnerSearchOpen) {
+      partnerSearchInputRef.current?.focus();
+    }
+  }, [partnerSearchOpen]);
 
   const myTeachOptions = useMemo(
     () =>
@@ -175,15 +214,12 @@ export function ExchangeBuilderModal({
             </div>
           ) : (
             <>
-              {/* Partner Card + Selector */}
+              {/* Partner Card + Live Search Picker */}
               <div className="rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-[#0D132B] p-3.5 space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="exchange-partner"
-                    className="text-xs font-semibold text-slate-700 dark:text-slate-300"
-                  >
+                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                     Exchange Partner
-                  </label>
+                  </span>
                   {partnerMatch && (
                     <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-violet-700 dark:text-violet-300 tabular-nums">
                       <Sparkles className="h-3 w-3" />
@@ -192,38 +228,154 @@ export function ExchangeBuilderModal({
                   )}
                 </div>
 
-                <div className="flex items-center gap-3">
-                  {selectedPartner && (
-                    <Avatar
-                      name={selectedPartner.displayName || selectedPartner.username || 'Partner'}
-                      src={selectedPartner.photoURL}
-                      size="md"
-                      presenceState={partnerPresence?.state}
-                    />
-                  )}
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <select
-                      id="exchange-partner"
-                      value={partnerId}
-                      onChange={(e) => setPartnerId(e.target.value)}
-                      className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#090D1E] px-3 text-sm font-medium text-slate-900 dark:text-white focus:border-violet-500 focus:outline-none"
+                {selectedPartner && (
+                  <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#090D1E] p-2.5">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <Avatar
+                        name={selectedPartner.displayName || selectedPartner.username || 'Partner'}
+                        src={selectedPartner.photoURL}
+                        size="md"
+                        presenceState={partnerPresence?.state}
+                      />
+                      <div className="min-w-0">
+                        <p
+                          data-testid="selected-partner-name"
+                          className="text-sm font-semibold text-slate-900 dark:text-white truncate"
+                        >
+                          {selectedPartner.displayName || selectedPartner.username || 'Partner'}
+                          {selectedPartner.username && (
+                            <span className="ml-1.5 text-xs font-normal text-slate-500 dark:text-slate-400">
+                              @{selectedPartner.username}
+                            </span>
+                          )}
+                        </p>
+                        <p className="text-[11px] text-slate-600 dark:text-slate-400 truncate">
+                          Teaches:{' '}
+                          {selectedPartner.teachingSkills.length > 0
+                            ? selectedPartner.teachingSkills.map((s) => s.name).join(', ')
+                            : 'Open to mentoring'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setPartnerSearchOpen((prev) => !prev)}
+                      data-testid="partner-search-toggle-btn"
+                      aria-expanded={partnerSearchOpen}
+                      className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors ${
+                        partnerSearchOpen
+                          ? 'border-violet-600 bg-violet-600 text-white'
+                          : 'border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-white/[0.05] text-slate-800 dark:text-white hover:border-violet-400'
+                      }`}
                     >
-                      {availablePartners.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.displayName || p.username || 'Partner'} (@{p.username || 'member'})
-                        </option>
-                      ))}
-                    </select>
-                    {selectedPartner && (
-                      <p className="text-[11px] text-slate-600 dark:text-slate-400 truncate px-0.5">
-                        Teaches:{' '}
-                        {selectedPartner.teachingSkills.length > 0
-                          ? selectedPartner.teachingSkills.map((s) => s.name).join(', ')
-                          : 'Open to mentoring'}
-                      </p>
-                    )}
+                      <Search className="h-3.5 w-3.5" />
+                      <span>{partnerSearchOpen ? 'Close Search' : 'Change Partner'}</span>
+                    </button>
                   </div>
-                </div>
+                )}
+
+                {partnerSearchOpen && (
+                  <div
+                    data-testid="partner-search-panel"
+                    className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#090D1E] p-2.5 space-y-2 shadow-sm"
+                  >
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                      <input
+                        ref={partnerSearchInputRef}
+                        type="search"
+                        value={partnerQuery}
+                        onChange={(e) => setPartnerQuery(e.target.value)}
+                        placeholder="Search by name, @username, or skill..."
+                        aria-label="Search exchange partner"
+                        data-testid="partner-live-search-input"
+                        className="w-full min-h-[38px] rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#10162F] pl-9 pr-8 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-violet-500 focus:outline-none"
+                      />
+                      {partnerQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setPartnerQuery('')}
+                          aria-label="Clear partner search"
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-white"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    <div
+                      role="listbox"
+                      aria-label="Matching exchange partners"
+                      className="max-h-48 overflow-y-auto space-y-1"
+                    >
+                      {filteredPartners.length === 0 ? (
+                        <p className="py-4 text-center text-xs text-slate-500 dark:text-slate-400">
+                          No partners match "{partnerQuery}".
+                        </p>
+                      ) : (
+                        filteredPartners.map((p) => {
+                          const isSelected = p.id === selectedPartner?.id;
+                          const pMatch = computeMatchScore(activeUser, p);
+                          const pPresence = getPresence
+                            ? getPresence(p.id, p.lastSeenAt)
+                            : undefined;
+                          return (
+                            <button
+                              key={p.id}
+                              type="button"
+                              role="option"
+                              aria-selected={isSelected}
+                              data-testid={`partner-search-option-${p.id}`}
+                              onClick={() => {
+                                setPartnerId(p.id);
+                                setPartnerSearchOpen(false);
+                                setPartnerQuery('');
+                              }}
+                              className={`flex w-full items-center justify-between gap-2.5 rounded-xl border px-2.5 py-2 text-left transition-colors ${
+                                isSelected
+                                  ? 'border-violet-500 bg-violet-50 dark:bg-violet-600/20'
+                                  : 'border-transparent hover:bg-slate-50 dark:hover:bg-white/[0.04]'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <Avatar
+                                  name={p.displayName || p.username || 'Partner'}
+                                  src={p.photoURL}
+                                  size="xs"
+                                  presenceState={pPresence?.state}
+                                />
+                                <div className="min-w-0">
+                                  <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                                    {p.displayName || p.username || 'Partner'}{' '}
+                                    {p.username && (
+                                      <span className="font-normal text-slate-500 dark:text-slate-400">
+                                        @{p.username}
+                                      </span>
+                                    )}
+                                  </p>
+                                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                    {p.teachingSkills.length > 0
+                                      ? p.teachingSkills.map((s) => s.name).join(', ')
+                                      : 'Open to mentoring'}
+                                  </p>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <span className="text-[11px] font-semibold text-violet-700 dark:text-violet-300 tabular-nums">
+                                  {pMatch.score}%
+                                </span>
+                                {isSelected && (
+                                  <Check className="h-3.5 w-3.5 text-violet-600 dark:text-violet-300" />
+                                )}
+                              </div>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Instagram-Solid Two-Way Skill Swap Cards */}

@@ -202,6 +202,21 @@ export function MessagesView({
     }
   }, [isThreadVisible, activeConv?.id, threadMessages.length, activePartnerIsTyping]);
 
+  // Disable browser pull-to-refresh while inside Messages
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const htmlEl = document.documentElement;
+    const bodyEl = document.body;
+    const prevHtmlOverscroll = htmlEl.style.overscrollBehaviorY;
+    const prevBodyOverscroll = bodyEl.style.overscrollBehaviorY;
+    htmlEl.style.overscrollBehaviorY = 'none';
+    bodyEl.style.overscrollBehaviorY = 'none';
+    return () => {
+      htmlEl.style.overscrollBehaviorY = prevHtmlOverscroll;
+      bodyEl.style.overscrollBehaviorY = prevBodyOverscroll;
+    };
+  }, []);
+
   // Clear typing timer on conversation switch / unmount
   useEffect(() => {
     return () => {
@@ -284,7 +299,7 @@ export function MessagesView({
     return (
       <div
         data-testid="messages-fullscreen-shell"
-        className="fixed inset-0 z-40 flex flex-col bg-slate-50 dark:bg-[#090D1E] md:static md:inset-auto md:z-auto md:bg-transparent md:space-y-4"
+        className="fixed inset-0 z-40 flex flex-col overscroll-none bg-slate-50 dark:bg-[#090D1E] md:static md:inset-auto md:z-auto md:bg-transparent md:space-y-4"
       >
         <div className="flex items-center gap-3 border-b border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0B1024] px-4 py-3 md:border-b-0 md:bg-transparent md:px-0 md:py-0">
           {onBack && (
@@ -332,7 +347,7 @@ export function MessagesView({
   return (
     <div
       data-testid="messages-fullscreen-shell"
-      className="fixed inset-0 z-40 flex flex-col bg-slate-50 dark:bg-[#090D1E] md:static md:inset-auto md:z-auto md:bg-transparent md:space-y-4"
+      className="fixed inset-0 z-40 flex flex-col overscroll-none bg-slate-50 dark:bg-[#090D1E] md:static md:inset-auto md:z-auto md:bg-transparent md:space-y-4"
     >
       <div
         className={`items-center justify-between border-b border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0B1024] px-4 py-3 md:border-b-0 md:bg-transparent md:px-0 md:py-0 ${
@@ -393,7 +408,7 @@ export function MessagesView({
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-2.5 space-y-1.5">
+          <div className="flex-1 overflow-y-auto overscroll-none p-2.5 space-y-1.5">
             {filteredConversations.length === 0 ? (
               <p className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">
                 No conversations match "{convSearch}".
@@ -622,7 +637,7 @@ export function MessagesView({
               )}
 
               {/* Scrollable Message Feed */}
-              <div className="flex-1 overflow-y-auto px-3.5 py-4 sm:px-5 space-y-3 bg-slate-50/90 dark:bg-[#0D132B]/40">
+              <div className="flex-1 overflow-y-auto overscroll-none px-3.5 py-4 sm:px-5 space-y-3 bg-slate-50/90 dark:bg-[#0D132B]/40">
                 {threadMessages.map((msg, idx) => {
                   const isMine = msg.senderId === activeUser.id;
                   const prevMsg = idx > 0 ? threadMessages[idx - 1] : null;

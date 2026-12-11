@@ -20,8 +20,8 @@ const john: UserProfile = {
   locationLabel: 'New York, NY',
   locationVisibility: 'city',
   distanceKm: 5,
-  teachingSkills: [{ name: 'Mathematics', category: 'Mathematics', level: 'Advanced' }],
-  learningSkills: [{ name: 'Video Editing', category: 'Video Editing', level: 'Beginner' }],
+  teachingSkills: [{ name: 'Education: Mathematics', category: 'Education', specialization: 'Mathematics', level: 'Advanced' }],
+  learningSkills: [{ name: 'Photography: Video Editing', category: 'Photography', specialization: 'Video Editing', level: 'Beginner' }],
   availability: ['Tue Evenings', 'Sat Mornings'],
   availableNow: true,
   sessionFormats: ['online', 'in-person'],
@@ -44,8 +44,8 @@ const jane: UserProfile = {
   locationLabel: 'Boston, MA',
   locationVisibility: 'city',
   distanceKm: 14,
-  teachingSkills: [{ name: 'Video Editing', category: 'Video Editing', level: 'Advanced' }],
-  learningSkills: [{ name: 'Mathematics', category: 'Mathematics', level: 'Beginner' }],
+  teachingSkills: [{ name: 'Photography: Video Editing', category: 'Photography', specialization: 'Video Editing', level: 'Advanced' }],
+  learningSkills: [{ name: 'Education: Mathematics', category: 'Education', specialization: 'Mathematics', level: 'Beginner' }],
   availability: ['Tue Evenings', 'Thu Evenings'],
   availableNow: true,
   sessionFormats: ['online'],
@@ -63,8 +63,8 @@ const taylor: UserProfile = {
   id: 'u-taylor',
   username: 'taylor_b',
   displayName: 'Taylor Brooks',
-  teachingSkills: [{ name: 'UI Design', category: 'Design', level: 'Advanced' }],
-  learningSkills: [{ name: 'Python', category: 'Coding', level: 'Beginner' }],
+  teachingSkills: [{ name: 'Design: UI Design', category: 'Design', specialization: 'UI Design', level: 'Advanced' }],
+  learningSkills: [{ name: 'Technology: Python', category: 'Technology', specialization: 'Python', level: 'Beginner' }],
   availableNow: false,
   distanceKm: 40,
 };
@@ -72,8 +72,8 @@ const taylor: UserProfile = {
 test('computeMatchScore identifies strong reciprocal match between John Doe and Jane Doe', () => {
   const match = computeMatchScore(john, jane);
   assert.equal(match.matchStrength, 'strong');
-  assert.deepEqual(match.sharedLearningFit, ['Video Editing']);
-  assert.deepEqual(match.reciprocalFit, ['Mathematics']);
+  assert.deepEqual(match.sharedLearningFit, ['Photography: Video Editing']);
+  assert.deepEqual(match.reciprocalFit, ['Education: Mathematics']);
   assert.equal(match.availabilityFit, 'overlap');
   assert.ok(match.score >= 85);
 });
@@ -89,7 +89,7 @@ test('filterProfiles filters out self, blocked users, and respects category and 
   const result = filterProfiles([john, jane, taylor], {
     currentUserId: 'u-john',
     searchQuery: '',
-    category: 'Video Editing',
+    category: 'Photography',
     availableNowOnly: true,
     formatFilter: 'all',
     locationFilter: 'all',
@@ -139,13 +139,13 @@ test('computeMatchScore credits category-level fit when specializations differ',
       { name: 'Design: Figma UI', category: 'Design', specialization: 'Figma UI', level: 'Advanced' },
     ],
     learningSkills: [
-      { name: 'Guitar: Acoustic Fingerstyle', category: 'Guitar', specialization: 'Acoustic Fingerstyle', level: 'Beginner' },
+      { name: 'Music: Acoustic Guitar', category: 'Music', specialization: 'Acoustic Guitar', level: 'Beginner' },
     ],
   };
   const userB: UserProfile = {
     ...jane,
     teachingSkills: [
-      { name: 'Guitar: Classical Chords', category: 'Guitar', specialization: 'Classical Chords', level: 'Advanced' },
+      { name: 'Music: Classical Piano', category: 'Music', specialization: 'Classical Piano', level: 'Advanced' },
     ],
     learningSkills: [
       { name: 'Design: Brand Identity', category: 'Design', specialization: 'Brand Identity', level: 'Beginner' },

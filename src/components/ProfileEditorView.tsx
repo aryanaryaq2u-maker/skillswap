@@ -1,15 +1,38 @@
-import { Camera, HelpCircle, Plus, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import {
+  Camera,
+  Check,
+  Clock,
+  HelpCircle,
+  Moon,
+  Plus,
+  Sparkles,
+  Sun,
+  Sunrise,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { AVAILABILITY_SLOTS, SKILL_CATEGORIES } from '../data/seedData';
+import { EDITABLE_SKILL_CATEGORIES } from '../data/seedData';
 import type {
+  EditableSkillCategory,
   LocationVisibility,
   ProficiencyLevel,
   SessionFormat,
-  SkillCategory,
   SkillItem,
   UserProfile,
 } from '../types/skillswap';
 import { sanitizePhotoUrl } from '../utils/activityHelpers';
+import {
+  ALL_STANDARD_SLOTS,
+  AVAILABILITY_PRESETS,
+  TIME_BLOCKS,
+  WEEK_DAYS,
+  applyAvailabilityPreset,
+  formatAvailabilitySlot,
+  isPresetActive,
+  toggleAvailabilitySlot,
+} from '../utils/availability';
 import { computeProfileCompletion } from '../utils/matching';
 import { formatSkillDisplayName, type PresenceStatusInfo } from '../utils/presence';
 import {
@@ -26,18 +49,22 @@ interface ProfileEditorViewProps {
   onOpenHowItWorks?: () => void;
 }
 
-const EDITABLE_CATEGORIES = SKILL_CATEGORIES.filter(
-  (c): c is Exclude<SkillCategory, 'All Skills'> => c !== 'All Skills'
-);
-
-const CATEGORY_HINTS: Record<Exclude<SkillCategory, 'All Skills'>, string> = {
+const CATEGORY_HINTS: Record<EditableSkillCategory, string> = {
+  Technology: 'e.g., React, Python, Cloud Architecture, AI Tools',
   Design: 'e.g., UI/UX Figma, Branding, Poster Layout',
-  Guitar: 'e.g., Acoustic Fingerstyle, Chords, Jazz',
-  Spanish: 'e.g., Conversational B2, Grammar, Pronunciation',
-  Coding: 'e.g., React, TypeScript, Python Basics',
-  'Video Editing': 'e.g., DaVinci Resolve, Reels, Color Grading',
-  Mathematics: 'e.g., Linear Algebra, Calculus, Statistics',
-  Excel: 'e.g., Pivot Tables, Dashboards, Formulas',
+  Education: 'e.g., Calculus, Exam Prep, Study Coaching',
+  Music: 'e.g., Acoustic Guitar, Piano Chords, Vocals',
+  Languages: 'e.g., Conversational Spanish, Business English, Hindi',
+  Business: 'e.g., Startup Strategy, Product Management, Operations',
+  Marketing: 'e.g., Social Media Growth, SEO, Copywriting',
+  'Arts & Crafts': 'e.g., Watercolor, Sketching, Pottery, Origami',
+  'Sports & Fitness': 'e.g., Yoga, Strength Training, Badminton',
+  Cooking: 'e.g., Baking, Indian Curries, Meal Prep',
+  Photography: 'e.g., Portrait Lighting, Lightroom, Video Editing',
+  Writing: 'e.g., Storytelling, Technical Docs, Blogging',
+  'Personal Development': 'e.g., Public Speaking, Time Management, Mindfulness',
+  Finance: 'e.g., Personal Budgeting, Excel Modeling, Investing Basics',
+  Other: 'e.g., Chess Strategy, Gardening, DIY Repairs',
 };
 
 export function ProfileEditorView({
@@ -52,12 +79,12 @@ export function ProfileEditorView({
   }));
   const [newTeachName, setNewTeachName] = useState('');
   const [newTeachCategory, setNewTeachCategory] =
-    useState<Exclude<SkillCategory, 'All Skills'>>('Coding');
+    useState<EditableSkillCategory>('Technology');
   const [newTeachLevel, setNewTeachLevel] = useState<ProficiencyLevel>('Intermediate');
 
   const [newLearnName, setNewLearnName] = useState('');
   const [newLearnCategory, setNewLearnCategory] =
-    useState<Exclude<SkillCategory, 'All Skills'>>('Design');
+    useState<EditableSkillCategory>('Design');
   const [newLearnLevel, setNewLearnLevel] = useState<ProficiencyLevel>('Beginner');
 
   const [languageDraft, setLanguageDraft] = useState('');
@@ -200,9 +227,7 @@ export function ProfileEditorView({
   const toggleAvailability = (slot: string) => {
     setForm((prev) => ({
       ...prev,
-      availability: prev.availability.includes(slot)
-        ? prev.availability.filter((s) => s !== slot)
-        : [...prev.availability, slot],
+      availability: toggleAvailabilitySlot(prev.availability, slot),
     }));
   };
 
@@ -276,13 +301,6 @@ export function ProfileEditorView({
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="font-display text-2xl font-bold text-white">Your Skill Profile</h1>
-            <span
-              data-testid="my-presence-badge"
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium ${presence.badgeClass}`}
-            >
-              <span className={`h-2 w-2 rounded-full ${presence.dotClass}`} />
-              <span>{presence.label}</span>
-            </span>
             {onOpenHowItWorks && (
               <button
                 type="button"
@@ -300,18 +318,23 @@ export function ProfileEditorView({
           </p>
         </div>
 
-        <div className="rounded-2xl border border-white/10 bg-[#121833] px-4 py-3 min-w-[220px]">
-          <div className="flex items-center justify-between text-xs mb-1.5">
-            <span className="text-slate-300 font-medium">Profile completeness</span>
-            <span className="font-semibold text-violet-300 tabular-nums">{liveCompletion}%</span>
+        {liveCompletion < 100 && (
+          <div
+            data-testid="profile-completion-card"
+            className="rounded-2xl border border-white/10 bg-[#121833] px-4 py-3 min-w-[220px]"
+          >
+            <div className="flex items-center justify-between text-xs mb-1.5">
+              <span className="text-slate-300 font-medium">Profile completeness</span>
+              <span className="font-semibold text-violet-300 tabular-nums">{liveCompletion}%</span>
+            </div>
+            <div className="h-2 w-full rounded-full bg-white/10 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-violet-600 to-emerald-400 transition-all"
+                style={{ width: `${liveCompletion}%` }}
+              />
+            </div>
           </div>
-          <div className="h-2 w-full rounded-full bg-white/10 overflow-hidden">
-            <div
-              className="h-full rounded-full bg-gradient-to-r from-violet-600 to-emerald-400 transition-all"
-              style={{ width: `${liveCompletion}%` }}
-            />
-          </div>
-        </div>
+        )}
       </div>
 
       {/* Basic Info & Profile Picture */}
@@ -538,34 +561,25 @@ export function ProfileEditorView({
 
           <div className="space-y-2.5 pt-2.5 border-t border-white/[0.06]">
             <div>
-              <p className="text-[11px] font-medium text-slate-400 mb-1.5">
-                1. Choose Category
-              </p>
-              <div
-                role="radiogroup"
-                aria-label="Teaching skill category"
-                className="flex flex-wrap gap-1.5"
+              <label
+                htmlFor="teach-category-select"
+                className="block text-[11px] font-medium text-slate-400 mb-1"
               >
-                {EDITABLE_CATEGORIES.map((cat) => {
-                  const selected = newTeachCategory === cat;
-                  return (
-                    <button
-                      key={cat}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      onClick={() => setNewTeachCategory(cat)}
-                      className={`min-h-[30px] rounded-lg border px-2.5 text-xs font-medium transition-colors ${
-                        selected
-                          ? 'border-violet-500/70 bg-violet-600/30 text-white'
-                          : 'border-white/10 bg-[#090D1E] text-slate-300 hover:border-white/25 hover:text-white'
-                      }`}
-                    >
-                      {cat}
-                    </button>
-                  );
-                })}
-              </div>
+                1. Choose Category
+              </label>
+              <select
+                id="teach-category-select"
+                aria-label="Teaching skill category"
+                value={newTeachCategory}
+                onChange={(e) => setNewTeachCategory(e.target.value as EditableSkillCategory)}
+                className="w-full min-h-[40px] rounded-xl border border-white/10 bg-[#090D1E] px-3 py-2 text-xs font-medium text-white focus:border-violet-500 focus:outline-none"
+              >
+                {EDITABLE_SKILL_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div>
@@ -656,34 +670,25 @@ export function ProfileEditorView({
 
           <div className="space-y-2.5 pt-2.5 border-t border-white/[0.06]">
             <div>
-              <p className="text-[11px] font-medium text-slate-400 mb-1.5">
-                1. Choose Category
-              </p>
-              <div
-                role="radiogroup"
-                aria-label="Learning skill category"
-                className="flex flex-wrap gap-1.5"
+              <label
+                htmlFor="learn-category-select"
+                className="block text-[11px] font-medium text-slate-400 mb-1"
               >
-                {EDITABLE_CATEGORIES.map((cat) => {
-                  const selected = newLearnCategory === cat;
-                  return (
-                    <button
-                      key={cat}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      onClick={() => setNewLearnCategory(cat)}
-                      className={`min-h-[30px] rounded-lg border px-2.5 text-xs font-medium transition-colors ${
-                        selected
-                          ? 'border-emerald-500/70 bg-emerald-600/25 text-white'
-                          : 'border-white/10 bg-[#090D1E] text-slate-300 hover:border-white/25 hover:text-white'
-                      }`}
-                    >
-                      {cat}
-                    </button>
-                  );
-                })}
-              </div>
+                1. Choose Category
+              </label>
+              <select
+                id="learn-category-select"
+                aria-label="Learning skill category"
+                value={newLearnCategory}
+                onChange={(e) => setNewLearnCategory(e.target.value as EditableSkillCategory)}
+                className="w-full min-h-[40px] rounded-xl border border-white/10 bg-[#090D1E] px-3 py-2 text-xs font-medium text-white focus:border-emerald-500 focus:outline-none"
+              >
+                {EDITABLE_SKILL_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div>
@@ -735,33 +740,163 @@ export function ProfileEditorView({
         </section>
       </div>
 
-      {/* Availability, Formats & Languages */}
-      <section className="rounded-2xl border border-white/[0.08] bg-[#121833] p-5 space-y-4">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="space-y-2">
-            <p className="text-xs font-medium text-slate-300">Weekly Availability</p>
-            <div className="flex flex-wrap gap-2">
-              {AVAILABILITY_SLOTS.map((slot) => {
-                const active = form.availability.includes(slot);
+      {/* Weekly Availability (Modern Planner) + Session Formats & Languages */}
+      <section className="rounded-2xl border border-white/[0.08] bg-[#121833] p-5 space-y-6">
+        <div className="space-y-3.5" data-testid="weekly-availability-planner">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-violet-600/20 text-violet-300">
+                <Clock className="h-4 w-4" />
+              </div>
+              <div>
+                <h2 className="font-display text-sm font-semibold text-white">
+                  Weekly Availability
+                </h2>
+                <p className="text-[11px] text-slate-400">
+                  {form.availability.length > 0
+                    ? `${form.availability.length} ${
+                        form.availability.length === 1 ? 'time slot' : 'time slots'
+                      } selected`
+                    : 'Tap time blocks or presets that fit your schedule'}
+                </p>
+              </div>
+            </div>
+
+            {form.availability.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setForm((prev) => ({ ...prev, availability: [] }))}
+                className="text-xs font-medium text-slate-400 hover:text-rose-300 transition-colors"
+              >
+                Clear all
+              </button>
+            )}
+          </div>
+
+          {/* Quick Presets */}
+          <div className="flex flex-wrap gap-1.5">
+            {AVAILABILITY_PRESETS.map((preset) => {
+              const active = isPresetActive(form.availability, preset.slots);
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() =>
+                    setForm((prev) => ({
+                      ...prev,
+                      availability: applyAvailabilityPreset(prev.availability, preset.slots),
+                    }))
+                  }
+                  aria-pressed={active}
+                  className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-all ${
+                    active
+                      ? 'border-violet-500 bg-violet-600 text-white shadow-xs'
+                      : 'border-white/10 bg-[#090D1E] text-slate-300 hover:border-violet-400/50 hover:text-white'
+                  }`}
+                >
+                  {active && <Check className="h-3 w-3" />}
+                  <span>{preset.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Interactive 7-Day x 3-Time-Block Schedule Grid */}
+          <div className="rounded-2xl border border-white/[0.07] bg-[#0D132B] p-3 space-y-2">
+            {/* Column Headers */}
+            <div className="grid grid-cols-[54px_repeat(3,minmax(0,1fr))] gap-1.5 pb-1 border-b border-white/[0.06]">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 self-center">
+                Day
+              </span>
+              {TIME_BLOCKS.map((block) => {
+                const Icon =
+                  block.id === 'Mornings'
+                    ? Sunrise
+                    : block.id === 'Afternoons'
+                    ? Sun
+                    : Moon;
                 return (
-                  <button
-                    key={slot}
-                    type="button"
-                    onClick={() => toggleAvailability(slot)}
-                    className={`min-h-[34px] rounded-lg border px-3 text-xs font-medium transition-colors ${
-                      active
-                        ? 'border-violet-500/60 bg-violet-600/25 text-white'
-                        : 'border-white/10 bg-[#090D1E] text-slate-400 hover:text-white'
-                    }`}
+                  <div
+                    key={block.id}
+                    className="flex flex-col items-center justify-center text-center py-0.5"
                   >
-                    {slot}
-                  </button>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-200">
+                      <Icon className="h-3 w-3 text-violet-300" />
+                      <span>{block.short}</span>
+                    </span>
+                    <span className="text-[10px] text-slate-500 tabular-nums">{block.range}</span>
+                  </div>
                 );
               })}
             </div>
-          </div>
 
-          <div className="space-y-3">
+            {/* Day Rows */}
+            <div className="space-y-1.5">
+              {WEEK_DAYS.map((day) => (
+                <div
+                  key={day}
+                  className="grid grid-cols-[54px_repeat(3,minmax(0,1fr))] items-center gap-1.5"
+                >
+                  <span className="text-xs font-semibold text-slate-300">{day}</span>
+                  {TIME_BLOCKS.map((block) => {
+                    const slotLabel = formatAvailabilitySlot(day, block.id);
+                    const active = form.availability.some(
+                      (s) => s.toLowerCase() === slotLabel.toLowerCase()
+                    );
+                    return (
+                      <button
+                        key={slotLabel}
+                        type="button"
+                        onClick={() => toggleAvailability(slotLabel)}
+                        aria-label={slotLabel}
+                        aria-pressed={active}
+                        className={`flex min-h-[34px] items-center justify-center gap-1 rounded-xl border text-[11px] font-semibold transition-all ${
+                          active
+                            ? 'border-violet-500 bg-violet-600 text-white shadow-xs'
+                            : 'border-white/[0.07] bg-[#090D1E] text-slate-400 hover:border-white/20 hover:text-slate-200'
+                        }`}
+                      >
+                        {active ? (
+                          <>
+                            <Check className="h-3 w-3 shrink-0" />
+                            <span>Available</span>
+                          </>
+                        ) : (
+                          <span>—</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+
+            {/* Preserve any legacy/custom availability labels outside the 21 standard slots */}
+            {form.availability.some(
+              (s) => !ALL_STANDARD_SLOTS.some((std) => std.toLowerCase() === s.toLowerCase())
+            ) && (
+              <div className="flex flex-wrap gap-1.5 pt-2 border-t border-white/[0.06]">
+                {form.availability
+                  .filter(
+                    (s) => !ALL_STANDARD_SLOTS.some((std) => std.toLowerCase() === s.toLowerCase())
+                  )
+                  .map((customSlot) => (
+                    <button
+                      key={customSlot}
+                      type="button"
+                      onClick={() => toggleAvailability(customSlot)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-violet-500/40 bg-violet-600/20 px-2.5 py-1 text-[11px] font-medium text-violet-200"
+                    >
+                      <span>{customSlot}</span>
+                      <X className="h-3 w-3" />
+                    </button>
+                  ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-white/[0.06]">
             <div>
               <p className="text-xs font-medium text-slate-300 mb-2">Session Formats</p>
               <div className="flex gap-2">
@@ -848,7 +983,6 @@ export function ProfileEditorView({
                 </p>
               )}
             </div>
-          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-white/[0.06]">

@@ -74,7 +74,10 @@ export function MobileNav({
     <>
       {/* Mobile Top Bar (hidden when full-screen Instagram-style Chat is open) */}
       {!hideChromeForChat && (
-        <header className="md:hidden sticky top-0 z-30 flex h-14 items-center justify-between border-b border-white/[0.08] bg-[#090D1E]/95 px-4 backdrop-blur-md">
+        <header
+          data-testid="mobile-glass-header"
+          className="md:hidden mobile-glass-header sticky top-0 z-30 flex h-14 items-center justify-between border-b px-4 backdrop-blur-xl"
+        >
           <button
             type="button"
             onClick={() => navigate('discover')}
@@ -167,7 +170,8 @@ export function MobileNav({
       {!hideChromeForChat && (
         <nav
           aria-label="Mobile bottom navigation"
-          className="md:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-white/[0.1] bg-[#0B1024]/95 backdrop-blur-md pb-safe"
+          data-testid="mobile-glass-footer"
+          className="md:hidden mobile-glass-footer fixed bottom-0 left-0 right-0 z-40 border-t backdrop-blur-xl pb-safe"
         >
           <div className="grid h-16 grid-cols-5 items-center px-1">
             <button
@@ -277,7 +281,10 @@ export function MobileNav({
                 <div>
                   <p className="text-sm font-semibold text-white">{displayLabel}</p>
                   <p className="text-xs text-slate-400">
-                    @{activeUser.username} · {activeUser.profileComplete}% profile complete
+                    @{activeUser.username}
+                    {activeUser.profileComplete < 100
+                      ? ` · ${activeUser.profileComplete}% profile complete`
+                      : ''}
                   </p>
                 </div>
               </div>

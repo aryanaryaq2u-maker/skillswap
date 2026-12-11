@@ -52,9 +52,9 @@ test('resolvePresenceStatus returns red offline when disconnected past window or
 
 test('formatSkillDisplayName combines category and specialization cleanly', () => {
   assert.equal(formatSkillDisplayName('Design', 'UI/UX Figma'), 'Design: UI/UX Figma');
-  assert.equal(formatSkillDisplayName('Guitar', ''), 'Guitar');
+  assert.equal(formatSkillDisplayName('Music', ''), 'Music');
   assert.equal(
-    formatSkillDisplayName('Spanish', 'Spanish Conversation'),
-    'Spanish Conversation'
+    formatSkillDisplayName('Languages', 'Languages Conversation'),
+    'Languages Conversation'
   );
 });
