@@ -1,5 +1,6 @@
 import {
   ArrowLeftRight,
+  Bell,
   Bookmark,
   Calendar,
   Compass,
@@ -13,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { useState } from 'react';
-import type { AppView, UserProfile } from '../types/skillswap';
+import type { ActivityNotification, AppView, UserProfile } from '../types/skillswap';
 import { Avatar } from './Avatar';
 
 interface MobileNavProps {
@@ -22,6 +23,10 @@ interface MobileNavProps {
   onOpenQuickTrade: () => void;
   pendingTradesCount: number;
   unreadMessagesCount: number;
+  notifications: ActivityNotification[];
+  unreadNotificationsCount: number;
+  onMarkNotificationRead: (id: string) => void;
+  onMarkAllNotificationsRead: () => void;
   activeUser: UserProfile;
   onLogout: () => void;
 }
@@ -44,15 +49,22 @@ export function MobileNav({
   onOpenQuickTrade,
   pendingTradesCount,
   unreadMessagesCount,
+  notifications,
+  unreadNotificationsCount,
+  onMarkNotificationRead,
+  onMarkAllNotificationsRead,
   activeUser,
   onLogout,
 }: MobileNavProps) {
   const [moreOpen, setMoreOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
   const displayLabel = activeUser.displayName || activeUser.username || 'Member';
+  const totalBellBadge = unreadNotificationsCount || pendingTradesCount;
 
   const navigate = (view: AppView) => {
     onSelectView(view);
     setMoreOpen(false);
+    setNotifOpen(false);
   };
 
   return (
@@ -74,19 +86,88 @@ export function MobileNav({
           {VIEW_TITLES[activeView]}
         </span>
 
-        <button
-          type="button"
-          onClick={() => setMoreOpen(true)}
-          aria-label="Open account and menu drawer"
-          className="flex min-h-[44px] min-w-[44px] items-center justify-end justify-self-end"
-        >
-          <Avatar
-            name={displayLabel}
-            src={activeUser.photoURL}
-            size="xs"
-            availableNow={activeUser.availableNow}
-          />
-        </button>
+        <div className="flex items-center justify-end justify-self-end gap-1">
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setNotifOpen((prev) => !prev)}
+              aria-label="Mobile notifications"
+              className="relative flex min-h-[44px] min-w-[40px] items-center justify-center text-slate-300 hover:text-white"
+            >
+              <Bell className="h-4 w-4" />
+              {totalBellBadge > 0 && (
+                <span className="absolute right-1.5 top-2 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-violet-600 px-1 text-[9px] font-bold text-white tabular-nums">
+                  {totalBellBadge}
+                </span>
+              )}
+            </button>
+
+            {notifOpen && (
+              <div className="absolute right-0 mt-1 w-72 rounded-2xl border border-white/10 bg-[#131A35] p-3 shadow-2xl z-50 space-y-2">
+                <div className="flex items-center justify-between px-1">
+                  <p className="text-xs font-semibold text-white">Notifications</p>
+                  {notifications.some((n) => !n.read) && (
+                    <button
+                      type="button"
+                      onClick={onMarkAllNotificationsRead}
+                      className="text-[11px] font-medium text-violet-300"
+                    >
+                      Mark all read
+                    </button>
+                  )}
+                </div>
+                {notifications.length === 0 ? (
+                  <p className="px-1 py-2 text-xs text-slate-400">
+                    All caught up on exchanges and messages.
+                  </p>
+                ) : (
+                  <div className="max-h-60 overflow-y-auto space-y-1.5">
+                    {notifications.slice(0, 8).map((n) => (
+                      <button
+                        key={n.id}
+                        type="button"
+                        onClick={() => {
+                          onMarkNotificationRead(n.id);
+                          setNotifOpen(false);
+                          if (n.type === 'message') navigate('messages');
+                          else if (n.type.startsWith('session_')) navigate('schedule');
+                          else navigate('trades');
+                        }}
+                        className={`w-full rounded-xl border p-2 text-left ${
+                          n.read
+                            ? 'border-white/[0.05] bg-white/[0.02] text-slate-400'
+                            : 'border-violet-500/30 bg-violet-600/15 text-slate-100'
+                        }`}
+                      >
+                        <p className="text-xs font-semibold text-white truncate">{n.title}</p>
+                        {n.body && (
+                          <p className="mt-0.5 text-[11px] text-slate-300 line-clamp-2">{n.body}</p>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setNotifOpen(false);
+              setMoreOpen(true);
+            }}
+            aria-label="Open account and menu drawer"
+            className="flex min-h-[44px] min-w-[40px] items-center justify-end"
+          >
+            <Avatar
+              name={displayLabel}
+              src={activeUser.photoURL}
+              size="xs"
+              availableNow={activeUser.availableNow}
+            />
+          </button>
+        </div>
       </header>
 
       {/* Social-Media-Style Fixed Bottom Navigation Bar (64px height) */}

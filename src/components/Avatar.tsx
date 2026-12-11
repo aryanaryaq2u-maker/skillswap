@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 interface AvatarProps {
   name: string;
@@ -24,6 +24,11 @@ function getInitials(name: string): string {
 
 export function Avatar({ name, src, size = 'md', availableNow }: AvatarProps) {
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
   const showImage = Boolean(src && !failed);
 
   return (

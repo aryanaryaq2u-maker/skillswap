@@ -16,6 +16,7 @@ import { TradesView } from './components/TradesView';
 import { SKILL_CATEGORIES } from './data/seedData';
 import { useSkillSwapState } from './hooks/useSkillSwapState';
 import type { AppView, SkillCategory, UserProfile } from './types/skillswap';
+import { countUnreadForUser } from './utils/activityHelpers';
 
 export default function App() {
   const store = useSkillSwapState();
@@ -62,15 +63,17 @@ export default function App() {
 
   const unreadMessagesCount = useMemo(
     () =>
-      store.messages.filter(
-        (m) =>
-          m.senderId !== store.activeUser.id &&
-          !m.readBy.includes(store.activeUser.id) &&
-          store.conversations.some(
-            (c) => c.id === m.conversationId && c.participantIds.includes(store.activeUser.id)
-          )
-      ).length,
+      countUnreadForUser(
+        store.messages,
+        store.conversations,
+        store.activeUser.id
+      ),
     [store.messages, store.conversations, store.activeUser.id]
+  );
+
+  const combinedBellCount = Math.max(
+    pendingTradesCount,
+    store.unreadNotificationsCount
   );
 
   const openQuickTrade = (partner?: UserProfile) => {
@@ -154,6 +157,10 @@ export default function App() {
         onOpenQuickTrade={() => openQuickTrade()}
         pendingTradesCount={pendingTradesCount}
         unreadMessagesCount={unreadMessagesCount}
+        notifications={store.notifications}
+        unreadNotificationsCount={store.unreadNotificationsCount}
+        onMarkNotificationRead={store.markNotificationRead}
+        onMarkAllNotificationsRead={store.markAllNotificationsRead}
         activeUser={store.activeUser}
         onLogout={store.logout}
       />
@@ -174,8 +181,13 @@ export default function App() {
               onQuickTrade={(p) => openQuickTrade(p)}
               onOpenProfileEditor={() => setActiveView('profile')}
               onOpenSettings={() => setActiveView('settings')}
-              pendingNotificationsCount={pendingTradesCount}
+              notifications={store.notifications}
+              pendingNotificationsCount={combinedBellCount}
+              onMarkNotificationRead={store.markNotificationRead}
+              onMarkAllNotificationsRead={store.markAllNotificationsRead}
               onOpenTrades={() => setActiveView('trades')}
+              onOpenMessages={() => setActiveView('messages')}
+              onOpenSchedule={() => setActiveView('schedule')}
             />
           )}
 
@@ -209,6 +221,7 @@ export default function App() {
               messages={store.messages}
               initialTradeId={focusedTradeId}
               onSendMessage={store.sendMessage}
+              onMarkConversationRead={store.markConversationRead}
               onProposeSession={store.proposeSession}
             />
           )}

@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type {
+  ActivityNotification,
   ChallengeEntry,
   ChatMessage,
   CommunityChallenge,
@@ -29,6 +30,7 @@ export interface AuthResponsePayload {
     bookmarks?: string[];
     blockedIds?: string[];
     reports?: SafetyReport[];
+    notifications?: ActivityNotification[];
   };
   storageMode?: 'supabase' | 'local-server';
   error?: string;
@@ -94,7 +96,7 @@ export function hasStoredSession(): boolean {
   return readStoredSession() !== null;
 }
 
-function getDirectSupabaseClient(): SupabaseClient | null {
+export function getDirectSupabaseClient(): SupabaseClient | null {
   if (cachedSupabaseClient !== undefined) {
     return cachedSupabaseClient;
   }
@@ -294,6 +296,17 @@ function mapDbWorkspaceToClient(
       details: String(rp.details ?? ''),
       status: (String(rp.status ?? 'open') as SafetyReport['status']) || 'open',
       createdAt: String(rp.created_at),
+    })),
+    notifications: toList(raw.notifications, (n) => ({
+      id: String(n.id),
+      userId: String(n.user_id),
+      actorId: n.actor_id ? String(n.actor_id) : undefined,
+      type: (String(n.type ?? 'trade_request') as ActivityNotification['type']) || 'trade_request',
+      title: String(n.title ?? 'New activity'),
+      body: String(n.body ?? ''),
+      entityId: n.entity_id ? String(n.entity_id) : undefined,
+      read: Boolean(n.is_read ?? n.read),
+      createdAt: String(n.created_at),
     })),
   };
 }
@@ -576,6 +589,10 @@ export async function apiRestoreSession(): Promise<AuthResponsePayload | null> {
   }
 }
 
+export async function apiRefreshWorkspace(): Promise<AuthResponsePayload | null> {
+  return apiRestoreSession();
+}
+
 export async function apiLogoutSession(): Promise<void> {
   const token = inMemoryBearerToken;
   const sbToken = directSessionToken;
@@ -638,6 +655,13 @@ async function syncViaDirectSupabase(
       fn: 'skillswap_insert_message',
       args: { p_session_token: sbToken, p_msg: payload },
     },
+    markConversationRead: {
+      fn: 'skillswap_mark_conversation_read',
+      args: {
+        p_session_token: sbToken,
+        p_conversation_id: obj.conversationId,
+      },
+    },
     saveSession: {
       fn: 'skillswap_save_session',
       args: { p_session_token: sbToken, p_session: payload },
@@ -677,6 +701,17 @@ async function syncViaDirectSupabase(
         p_target_user_id: obj.targetUserId,
       },
     },
+    insertNotification: {
+      fn: 'skillswap_insert_notification',
+      args: { p_session_token: sbToken, p_notif: payload },
+    },
+    markNotificationsRead: {
+      fn: 'skillswap_mark_notifications_read',
+      args: {
+        p_session_token: sbToken,
+        p_notification_id: obj.notificationId ?? null,
+      },
+    },
   };
 
   const target = rpcMap[action];
@@ -685,6 +720,15 @@ async function syncViaDirectSupabase(
   }
   const { error } = await client.rpc(target.fn, target.args);
   if (error) {
+    const isOptionalNewRpc =
+      (error.code === 'PGRST202' ||
+        error.message?.toLowerCase().includes('could not find the function')) &&
+      (action === 'markConversationRead' ||
+        action === 'insertNotification' ||
+        action === 'markNotificationsRead');
+    if (isOptionalNewRpc) {
+      return {};
+    }
     return { error: error.message };
   }
   return {};

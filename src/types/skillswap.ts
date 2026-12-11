@@ -196,6 +196,32 @@ export interface SafetyReport {
   createdAt: string;
 }
 
+export type NotificationKind =
+  | 'trade_request'
+  | 'trade_accepted'
+  | 'trade_countered'
+  | 'trade_declined'
+  | 'trade_completed'
+  | 'trade_cancelled'
+  | 'message'
+  | 'session_proposed'
+  | 'session_confirmed'
+  | 'session_completed'
+  | 'session_cancelled'
+  | 'review';
+
+export interface ActivityNotification {
+  id: string;
+  userId: string;
+  actorId?: string;
+  type: NotificationKind;
+  title: string;
+  body: string;
+  entityId?: string;
+  read: boolean;
+  createdAt: string;
+}
+
 export type AppView =
   | 'discover'
   | 'trades'

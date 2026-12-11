@@ -1,5 +1,5 @@
-import { Plus, Sparkles, Trash2, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Camera, Plus, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { AVAILABILITY_SLOTS, SKILL_CATEGORIES } from '../data/seedData';
 import type {
   LocationVisibility,
@@ -9,6 +9,7 @@ import type {
   SkillItem,
   UserProfile,
 } from '../types/skillswap';
+import { sanitizePhotoUrl } from '../utils/activityHelpers';
 import { computeProfileCompletion } from '../utils/matching';
 import {
   addUniqueLanguage,
@@ -43,17 +44,94 @@ export function ProfileEditorView({ activeUser, onSave }: ProfileEditorViewProps
 
   const [languageDraft, setLanguageDraft] = useState('');
   const [languageError, setLanguageError] = useState<string | null>(null);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const [photoUrlDraft, setPhotoUrlDraft] = useState(activeUser.photoURL || '');
   const [aiBioLoading, setAiBioLoading] = useState(false);
   const [aiBioError, setAiBioError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setForm({
       ...activeUser,
       languages: dedupeLanguages(activeUser.languages),
     });
+    setPhotoUrlDraft(
+      activeUser.photoURL && !activeUser.photoURL.startsWith('data:image/')
+        ? activeUser.photoURL
+        : ''
+    );
   }, [activeUser]);
 
   const liveCompletion = computeProfileCompletion(form);
+
+  const handlePhotoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    setPhotoError(null);
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setPhotoError('Please choose an image file (PNG, JPG, WebP, or GIF).');
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      setPhotoError('Image file must be under 8 MB.');
+      return;
+    }
+
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('Could not read image'));
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = () => reject(new Error('Unsupported image format'));
+          img.onload = () => {
+            const maxDim = 256;
+            const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+            const width = Math.max(1, Math.round((img.width || maxDim) * scale));
+            const height = Math.max(1, Math.round((img.height || maxDim) * scale));
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+              reject(new Error('Canvas unavailable'));
+              return;
+            }
+            ctx.drawImage(img, 0, 0, width, height);
+            resolve(canvas.toDataURL('image/jpeg', 0.82));
+          };
+          img.src = String(reader.result);
+        };
+        reader.readAsDataURL(file);
+      });
+
+      const safe = sanitizePhotoUrl(dataUrl);
+      if (!safe) {
+        setPhotoError('Compressed photo exceeded limit. Please try another image.');
+        return;
+      }
+      setForm((prev) => ({ ...prev, photoURL: safe }));
+      setPhotoUrlDraft('');
+    } catch {
+      setPhotoError('Could not process that image. Please try a JPG or PNG file.');
+    }
+  };
+
+  const applyPhotoUrl = () => {
+    setPhotoError(null);
+    const trimmed = photoUrlDraft.trim();
+    if (!trimmed) {
+      setForm((prev) => ({ ...prev, photoURL: '' }));
+      return;
+    }
+    const safe = sanitizePhotoUrl(trimmed);
+    if (!safe) {
+      setPhotoError('Please enter a valid http:// or https:// image URL.');
+      return;
+    }
+    setForm((prev) => ({ ...prev, photoURL: safe }));
+  };
 
   const addTeachSkill = () => {
     const trimmed = newTeachName.trim();
@@ -184,43 +262,123 @@ export function ProfileEditorView({ activeUser, onSave }: ProfileEditorViewProps
         </div>
       </div>
 
-      {/* Basic Info */}
-      <section className="rounded-2xl border border-white/[0.08] bg-[#121833] p-5 space-y-4">
-        <div className="flex flex-wrap items-center gap-4">
-          <Avatar
-            name={form.displayName}
-            src={form.photoURL}
-            size="lg"
-            availableNow={form.availableNow}
-          />
-          <div className="flex-1 min-w-[220px] grid grid-cols-1 sm:grid-cols-2 gap-3">
+      {/* Basic Info & Profile Picture */}
+      <section className="rounded-2xl border border-white/[0.08] bg-[#121833] p-5 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-4 pb-4 border-b border-white/[0.06]">
+          <div className="relative self-start">
+            <Avatar
+              name={form.displayName || form.username || 'Member'}
+              src={form.photoURL}
+              size="xl"
+              availableNow={form.availableNow}
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              aria-label="Change profile picture"
+              className="absolute -bottom-1 -right-1 flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-violet-600 text-white shadow-md hover:bg-violet-500 transition-colors"
+            >
+              <Camera className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <div className="flex-1 min-w-0 space-y-2.5">
             <div>
-              <label htmlFor="prof-name" className="block text-xs text-slate-400 mb-1">
-                Display Name
-              </label>
-              <input
-                id="prof-name"
-                type="text"
-                required
-                value={form.displayName}
-                onChange={(e) => setForm((p) => ({ ...p, displayName: e.target.value }))}
-                placeholder="Your display name"
-                className="w-full min-h-[40px] rounded-xl border border-white/10 bg-[#090D1E] px-3 text-sm text-white placeholder:text-slate-500"
-              />
+              <p className="text-xs font-semibold text-white">Profile Picture</p>
+              <p className="text-[11px] text-slate-400">
+                Upload a photo from your device or paste an image URL, then save changes.
+              </p>
             </div>
-            <div>
-              <label htmlFor="prof-location" className="block text-xs text-slate-400 mb-1">
-                City / Approximate Area
-              </label>
+
+            <div className="flex flex-wrap items-center gap-2">
               <input
-                id="prof-location"
-                type="text"
-                value={form.locationLabel}
-                onChange={(e) => setForm((p) => ({ ...p, locationLabel: e.target.value }))}
-                placeholder="e.g., New York, NY"
-                className="w-full min-h-[40px] rounded-xl border border-white/10 bg-[#090D1E] px-3 text-sm text-white placeholder:text-slate-500"
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handlePhotoFileChange}
+                aria-label="Upload profile picture file"
+                className="sr-only"
               />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-violet-500/40 bg-violet-600/20 px-3.5 text-xs font-semibold text-violet-200 hover:bg-violet-600/35 transition-colors"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                <span>Upload Photo</span>
+              </button>
+
+              {form.photoURL && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setForm((p) => ({ ...p, photoURL: '' }));
+                    setPhotoUrlDraft('');
+                    setPhotoError(null);
+                  }}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-3 text-xs font-medium text-slate-300 hover:text-rose-300 transition-colors"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Remove</span>
+                </button>
+              )}
             </div>
+
+            <div className="flex flex-wrap sm:flex-nowrap gap-2 max-w-md">
+              <input
+                type="url"
+                value={photoUrlDraft}
+                onChange={(e) => {
+                  setPhotoUrlDraft(e.target.value);
+                  if (photoError) setPhotoError(null);
+                }}
+                placeholder="Or paste image URL (https://...)"
+                aria-label="Profile picture URL"
+                className="flex-1 min-w-[180px] min-h-[36px] rounded-xl border border-white/10 bg-[#090D1E] px-3 text-xs text-white placeholder:text-slate-500"
+              />
+              <button
+                type="button"
+                onClick={applyPhotoUrl}
+                className="min-h-[36px] rounded-xl border border-white/15 bg-white/[0.05] px-3 text-xs font-medium text-white hover:bg-white/[0.1] transition-colors"
+              >
+                Apply URL
+              </button>
+            </div>
+            {photoError && (
+              <p role="alert" className="text-xs text-amber-300">
+                {photoError}
+              </p>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label htmlFor="prof-name" className="block text-xs text-slate-400 mb-1">
+              Display Name
+            </label>
+            <input
+              id="prof-name"
+              type="text"
+              required
+              value={form.displayName}
+              onChange={(e) => setForm((p) => ({ ...p, displayName: e.target.value }))}
+              placeholder="Your display name"
+              className="w-full min-h-[40px] rounded-xl border border-white/10 bg-[#090D1E] px-3 text-sm text-white placeholder:text-slate-500"
+            />
+          </div>
+          <div>
+            <label htmlFor="prof-location" className="block text-xs text-slate-400 mb-1">
+              City / Approximate Area
+            </label>
+            <input
+              id="prof-location"
+              type="text"
+              value={form.locationLabel}
+              onChange={(e) => setForm((p) => ({ ...p, locationLabel: e.target.value }))}
+              placeholder="e.g., New York, NY"
+              className="w-full min-h-[40px] rounded-xl border border-white/10 bg-[#090D1E] px-3 text-sm text-white placeholder:text-slate-500"
+            />
           </div>
         </div>
 

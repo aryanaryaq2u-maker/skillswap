@@ -2,9 +2,11 @@ import 'dotenv/config';
 import crypto from 'crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import fs from 'fs';
+import http from 'http';
 import os from 'os';
 import path from 'path';
 import { GoogleGenAI, Type } from '@google/genai';
+import { WebSocket, WebSocketServer } from 'ws';
 
 const PORT = Number(process.env.PORT) || 3000;
 
@@ -48,6 +50,7 @@ interface LocalWorkspaceStore {
   bookmarksByUser: Map<string, string[]>;
   blockedByUser: Map<string, string[]>;
   reports: Record<string, unknown>[];
+  notifications: Record<string, unknown>[];
 }
 
 const localStore: LocalWorkspaceStore = {
@@ -64,7 +67,57 @@ const localStore: LocalWorkspaceStore = {
   bookmarksByUser: new Map(),
   blockedByUser: new Map(),
   reports: [],
+  notifications: [],
 };
+
+const wsClientsByUser = new Map<string, Set<WebSocket>>();
+
+function registerWsClient(userId: string, ws: WebSocket) {
+  const existing = wsClientsByUser.get(userId) ?? new Set<WebSocket>();
+  existing.add(ws);
+  wsClientsByUser.set(userId, existing);
+}
+
+function unregisterWsClient(userId: string, ws: WebSocket) {
+  const existing = wsClientsByUser.get(userId);
+  if (!existing) return;
+  existing.delete(ws);
+  if (existing.size === 0) {
+    wsClientsByUser.delete(userId);
+  }
+}
+
+function broadcastWsEvent(
+  eventType: string,
+  payload: unknown,
+  targetUserIds: string[] | 'all',
+  excludeUserId?: string
+) {
+  const frame = JSON.stringify({ type: eventType, payload });
+  if (targetUserIds === 'all') {
+    for (const [uid, sockets] of wsClientsByUser.entries()) {
+      if (excludeUserId && uid === excludeUserId) continue;
+      for (const client of sockets) {
+        if (client.readyState === WebSocket.OPEN) {
+          client.send(frame);
+        }
+      }
+    }
+    return;
+  }
+
+  const uniqueTargets = new Set(targetUserIds.filter(Boolean));
+  for (const uid of uniqueTargets) {
+    if (excludeUserId && uid === excludeUserId) continue;
+    const sockets = wsClientsByUser.get(uid);
+    if (!sockets) continue;
+    for (const client of sockets) {
+      if (client.readyState === WebSocket.OPEN) {
+        client.send(frame);
+      }
+    }
+  }
+}
 
 const authRateMap = new Map<string, number[]>();
 
@@ -383,6 +436,17 @@ function mapDbWorkspaceToClient(raw: Record<string, unknown>): Record<string, un
       status: String(rp.status ?? 'open'),
       createdAt: String(rp.created_at),
     })),
+    notifications: mapList(raw.notifications, (n) => ({
+      id: String(n.id),
+      userId: String(n.user_id),
+      actorId: n.actor_id ? String(n.actor_id) : undefined,
+      type: String(n.type ?? 'trade_request'),
+      title: String(n.title ?? 'Activity'),
+      body: String(n.body ?? ''),
+      entityId: n.entity_id ? String(n.entity_id) : undefined,
+      read: Boolean(n.is_read ?? n.read),
+      createdAt: String(n.created_at),
+    })),
   };
 }
 
@@ -415,6 +479,9 @@ function buildLocalWorkspace(profileId: string) {
     bookmarks: localStore.bookmarksByUser.get(profileId) ?? [],
     blockedIds: localStore.blockedByUser.get(profileId) ?? [],
     reports: localStore.reports.filter((rp) => rp.reporterId === profileId),
+    notifications: localStore.notifications
+      .filter((n) => n.userId === profileId)
+      .slice(0, 60),
   };
 }
 
@@ -732,6 +799,13 @@ async function startServer() {
           fn: 'skillswap_insert_message',
           args: { p_session_token: session.sbToken, p_msg: payload },
         },
+        markConversationRead: {
+          fn: 'skillswap_mark_conversation_read',
+          args: {
+            p_session_token: session.sbToken,
+            p_conversation_id: payload?.conversationId,
+          },
+        },
         saveSession: {
           fn: 'skillswap_save_session',
           args: { p_session_token: session.sbToken, p_session: payload },
@@ -771,6 +845,17 @@ async function startServer() {
             p_target_user_id: payload?.targetUserId,
           },
         },
+        insertNotification: {
+          fn: 'skillswap_insert_notification',
+          args: { p_session_token: session.sbToken, p_notif: payload },
+        },
+        markNotificationsRead: {
+          fn: 'skillswap_mark_notifications_read',
+          args: {
+            p_session_token: session.sbToken,
+            p_notification_id: payload?.notificationId ?? null,
+          },
+        },
       };
 
       const target = rpcMap[action];
@@ -780,9 +865,21 @@ async function startServer() {
       }
       const rpcRes = await callSupabaseRpc(target.fn, target.args);
       if (rpcRes.error) {
+        const isOptionalNewRpc =
+          rpcRes.notFound &&
+          (action === 'markConversationRead' ||
+            action === 'insertNotification' ||
+            action === 'markNotificationsRead');
+        if (isOptionalNewRpc) {
+          emitSyncBroadcast(action, payload, session.profileId);
+          res.json({ ok: true, schemaPending: true });
+          return;
+        }
         res.status(400).json({ error: rpcRes.error });
         return;
       }
+
+      emitSyncBroadcast(action, payload, session.profileId);
       res.json({ ok: true });
       return;
     }
@@ -803,8 +900,20 @@ async function startServer() {
           return;
         }
         const idx = localStore.trades.findIndex((item) => item.id === t.id);
+        const prevStatus = idx >= 0 ? String(localStore.trades[idx].status ?? '') : '';
         if (idx >= 0) localStore.trades[idx] = t;
         else localStore.trades.unshift(t);
+        if (t.status === 'completed' && prevStatus !== 'completed') {
+          for (const participantId of [String(t.requesterId), String(t.recipientId)]) {
+            const prof = localStore.profilesById.get(participantId);
+            if (prof) {
+              localStore.profilesById.set(participantId, {
+                ...prof,
+                completedSwaps: Number(prof.completedSwaps ?? 0) + 1,
+              });
+            }
+          }
+        }
         break;
       }
       case 'saveConversation': {
@@ -820,14 +929,56 @@ async function startServer() {
           res.status(403).json({ error: 'Forbidden.' });
           return;
         }
-        localStore.messages.push(m);
+        if (!localStore.messages.some((existing) => existing.id === m.id)) {
+          localStore.messages.push(m);
+        }
         break;
+      }
+      case 'markConversationRead': {
+        const convId = String(payload?.conversationId ?? '');
+        const conv = localStore.conversations.find((c) => c.id === convId);
+        if (!conv || !Array.isArray(conv.participantIds) || !conv.participantIds.includes(uid)) {
+          res.status(403).json({ error: 'Forbidden.' });
+          return;
+        }
+        localStore.messages = localStore.messages.map((m) => {
+          if (m.conversationId !== convId || m.senderId === uid) return m;
+          const readBy = Array.isArray(m.readBy) ? m.readBy.map(String) : [];
+          if (readBy.includes(uid)) return m;
+          return { ...m, readBy: [...readBy, uid] };
+        });
+        localStore.notifications = localStore.notifications.map((n) =>
+          n.userId === uid && n.type === 'message' && n.entityId === convId
+            ? { ...n, read: true }
+            : n
+        );
+        const participants = Array.isArray(conv.participantIds)
+          ? conv.participantIds.map(String)
+          : [];
+        broadcastWsEvent('messages:read', { conversationId: convId, readerId: uid }, participants, uid);
+        res.json({ ok: true });
+        return;
       }
       case 'saveSession': {
         const s = payload as Record<string, unknown>;
         const idx = localStore.sessions.findIndex((item) => item.id === s.id);
+        const prevStatus = idx >= 0 ? String(localStore.sessions[idx].status ?? '') : '';
         if (idx >= 0) localStore.sessions[idx] = s;
         else localStore.sessions.unshift(s);
+        if (s.status === 'completed' && prevStatus !== 'completed') {
+          localStore.trades = localStore.trades.map((tr) =>
+            tr.id === s.tradeId
+              ? {
+                  ...tr,
+                  completedSessions: Math.min(
+                    Number(tr.sessionCount ?? 2),
+                    Number(tr.completedSessions ?? 0) + 1
+                  ),
+                  updatedAt: new Date().toISOString(),
+                }
+              : tr
+          );
+        }
         break;
       }
       case 'insertReview': {
@@ -837,6 +988,19 @@ async function startServer() {
           return;
         }
         localStore.reviews.unshift(r);
+        const revieweeId = String(r.revieweeId ?? '');
+        const revieweeProf = localStore.profilesById.get(revieweeId);
+        if (revieweeProf) {
+          const allForUser = localStore.reviews.filter((item) => item.revieweeId === revieweeId);
+          const avg =
+            allForUser.reduce((sum, item) => sum + Number(item.rating ?? 0), 0) /
+            Math.max(1, allForUser.length);
+          localStore.profilesById.set(revieweeId, {
+            ...revieweeProf,
+            ratingAvg: Number(avg.toFixed(2)),
+            ratingCount: allForUser.length,
+          });
+        }
         break;
       }
       case 'saveRoadmap': {
@@ -882,12 +1046,108 @@ async function startServer() {
         localStore.blockedByUser.set(uid, next);
         break;
       }
+      case 'insertNotification': {
+        const rawNotif = (payload ?? {}) as Record<string, unknown>;
+        const n: Record<string, unknown> = {
+          ...rawNotif,
+          actorId: rawNotif.actorId ?? uid,
+        };
+        if (!localStore.notifications.some((item) => item.id === n.id)) {
+          localStore.notifications.unshift(n);
+        }
+        break;
+      }
+      case 'markNotificationsRead': {
+        const nid = payload?.notificationId ? String(payload.notificationId) : null;
+        localStore.notifications = localStore.notifications.map((n) => {
+          if (n.userId !== uid) return n;
+          if (!nid || n.id === nid) return { ...n, read: true };
+          return n;
+        });
+        break;
+      }
       default:
         res.status(400).json({ error: 'Unknown sync action.' });
         return;
     }
+
+    emitSyncBroadcast(action, payload, uid);
     res.json({ ok: true });
   });
+
+  function emitSyncBroadcast(action: string, payload: unknown, senderUid: string) {
+    const obj = (payload ?? {}) as Record<string, unknown>;
+    switch (action) {
+      case 'saveProfile':
+        broadcastWsEvent('profile:updated', obj, 'all', senderUid);
+        break;
+      case 'saveTrade':
+        broadcastWsEvent(
+          'trade:updated',
+          obj,
+          [String(obj.requesterId ?? ''), String(obj.recipientId ?? '')],
+          senderUid
+        );
+        break;
+      case 'saveConversation':
+        broadcastWsEvent(
+          'conversation:updated',
+          obj,
+          Array.isArray(obj.participantIds) ? obj.participantIds.map(String) : [],
+          senderUid
+        );
+        break;
+      case 'insertMessage': {
+        const convId = String(obj.conversationId ?? '');
+        const recipientIds = Array.isArray(obj.recipientIds)
+          ? obj.recipientIds.map(String)
+          : localStore.conversations
+              .find((c) => c.id === convId)
+              ?.participantIds?.toString()
+              .split(',') ?? [];
+        const convParticipants = localStore.conversations.find((c) => c.id === convId)
+          ?.participantIds;
+        const targets = Array.isArray(convParticipants)
+          ? convParticipants.map(String)
+          : recipientIds;
+        if (targets.length > 0) {
+          broadcastWsEvent('message:created', obj, targets, senderUid);
+        } else {
+          broadcastWsEvent('message:created', obj, 'all', senderUid);
+        }
+        break;
+      }
+      case 'markConversationRead': {
+        const convId = String(obj.conversationId ?? '');
+        const recipientIds = Array.isArray(obj.participantIds)
+          ? obj.participantIds.map(String)
+          : [];
+        broadcastWsEvent(
+          'messages:read',
+          { conversationId: convId, readerId: senderUid },
+          recipientIds.length > 0 ? recipientIds : 'all',
+          senderUid
+        );
+        break;
+      }
+      case 'saveSession':
+        broadcastWsEvent(
+          'session:updated',
+          obj,
+          Array.isArray(obj.participantIds) ? obj.participantIds.map(String) : [],
+          senderUid
+        );
+        break;
+      case 'insertReview':
+        broadcastWsEvent('review:created', obj, 'all', senderUid);
+        break;
+      case 'insertNotification':
+        broadcastWsEvent('notification:new', obj, [String(obj.userId ?? '')], senderUid);
+        break;
+      default:
+        break;
+    }
+  }
 
   // ---------------------------------------------------------------------------
   // Server-Side Gemini AI Routes
@@ -1072,7 +1332,46 @@ Use realistic steps, no paid-resource requirement, and keep the plan aligned to 
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = http.createServer(app);
+  const wss = new WebSocketServer({ noServer: true });
+
+  server.on('upgrade', (req, socket, head) => {
+    const reqUrl = new URL(req.url ?? '/', 'http://localhost');
+    if (reqUrl.pathname !== '/ws') {
+      socket.destroy();
+      return;
+    }
+    const token = (reqUrl.searchParams.get('token') ?? '').trim();
+    const verified = verifySessionToken(token);
+    if (!verified) {
+      socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      registerWsClient(verified.profileId, ws);
+      ws.send(JSON.stringify({ type: 'ws:connected', payload: { userId: verified.profileId } }));
+
+      const heartbeat = setInterval(() => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.ping();
+        }
+      }, 25_000);
+
+      ws.on('close', () => {
+        clearInterval(heartbeat);
+        unregisterWsClient(verified.profileId, ws);
+      });
+
+      ws.on('error', () => {
+        clearInterval(heartbeat);
+        unregisterWsClient(verified.profileId, ws);
+      });
+    });
+  });
+
+  server.listen(PORT, '0.0.0.0', () => {
     console.log(`SkillSwap server listening on http://localhost:${PORT}`);
   });
 }

@@ -1,5 +1,5 @@
 -- ============================================================================
--- SkillSwap Supabase PostgreSQL Schema, Username/Password Auth & RLS
+-- SkillSwap Supabase PostgreSQL Schema, Username/Password Auth, Notifications & RLS
 -- Paste this entire script into Supabase Dashboard -> SQL Editor -> Run
 -- Clean zero-start setup: zero email rate limits, zero pre-seeded rows.
 -- ============================================================================
@@ -201,6 +201,22 @@ create table if not exists public.blocked_users (
   unique (user_id, blocked_user_id)
 );
 
+-- 11. ACTIVITY & REAL-TIME NOTIFICATIONS
+create table if not exists public.notifications (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  actor_id uuid references public.profiles(id) on delete set null,
+  type text not null,
+  title text not null,
+  body text not null,
+  entity_id text,
+  is_read boolean not null default false,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_notifications_user_created
+  on public.notifications (user_id, created_at desc);
+
 -- Enable RLS on every table
 alter table public.profiles enable row level security;
 alter table public.app_accounts enable row level security;
@@ -217,13 +233,18 @@ alter table public.challenge_entries enable row level security;
 alter table public.bookmarks enable row level security;
 alter table public.reports enable row level security;
 alter table public.blocked_users enable row level security;
+alter table public.notifications enable row level security;
 
--- Lock down private auth tables completely from direct REST access
+-- Lock down private auth & notification tables completely from direct REST access
+-- (Accessed exclusively through SECURITY DEFINER RPC functions using verified session tokens)
 drop policy if exists "app_accounts_deny_all" on public.app_accounts;
 create policy "app_accounts_deny_all" on public.app_accounts for all using (false) with check (false);
 
 drop policy if exists "app_sessions_deny_all" on public.app_sessions;
 create policy "app_sessions_deny_all" on public.app_sessions for all using (false) with check (false);
+
+drop policy if exists "notifications_deny_all" on public.notifications;
+create policy "notifications_deny_all" on public.notifications for all using (false) with check (false);
 
 drop policy if exists "profiles_select_all" on public.profiles;
 create policy "profiles_select_all" on public.profiles for select using (true);
@@ -406,12 +427,13 @@ begin
     'challengeEntries', coalesce((select jsonb_agg(to_jsonb(ce) order by ce.created_at desc) from public.challenge_entries ce), '[]'::jsonb),
     'bookmarks', coalesce((select jsonb_agg(b.target_user_id) from public.bookmarks b where b.user_id = v_uid), '[]'::jsonb),
     'blockedIds', coalesce((select jsonb_agg(bu.blocked_user_id) from public.blocked_users bu where bu.user_id = v_uid), '[]'::jsonb),
-    'reports', coalesce((select jsonb_agg(to_jsonb(rp) order by rp.created_at desc) from public.reports rp where rp.reporter_id = v_uid), '[]'::jsonb)
+    'reports', coalesce((select jsonb_agg(to_jsonb(rp) order by rp.created_at desc) from public.reports rp where rp.reporter_id = v_uid), '[]'::jsonb),
+    'notifications', coalesce((select jsonb_agg(to_jsonb(n) order by n.created_at desc) from (select * from public.notifications where user_id = v_uid order by created_at desc limit 60) n), '[]'::jsonb)
   );
 end;
 $$;
 
--- Save own profile
+-- Save own profile (supports clearing/updating photo_url cleanly)
 create or replace function public.skillswap_save_profile(p_session_token text, p_profile jsonb)
 returns jsonb
 language plpgsql
@@ -430,7 +452,10 @@ begin
   set
     display_name = coalesce(nullif(trim(p_profile->>'displayName'), ''), display_name),
     bio = coalesce(p_profile->>'bio', bio),
-    photo_url = coalesce(p_profile->>'photoURL', photo_url),
+    photo_url = case
+      when p_profile ? 'photoURL' then coalesce(p_profile->>'photoURL', '')
+      else photo_url
+    end,
     languages = case
       when jsonb_typeof(p_profile->'languages') = 'array' then
         coalesce((select array_agg(x) from jsonb_array_elements_text(p_profile->'languages') as x), array[]::text[])
@@ -462,7 +487,7 @@ begin
 end;
 $$;
 
--- Save trade (must be requester or existing participant)
+-- Save trade + increment completed_swaps atomically on completion
 create or replace function public.skillswap_save_trade(p_session_token text, p_trade jsonb)
 returns void
 language plpgsql
@@ -471,26 +496,31 @@ set search_path = public, extensions
 as $$
 declare
   v_uid uuid := public.verify_app_session(p_session_token);
+  v_trade_id uuid := (p_trade->>'id')::uuid;
   v_req uuid := (p_trade->>'requesterId')::uuid;
   v_rec uuid := (p_trade->>'recipientId')::uuid;
+  v_new_status text := coalesce(p_trade->>'status', 'pending');
+  v_prev_status text;
 begin
   if v_uid is null or v_uid not in (v_req, v_rec) then
     raise exception 'Unauthorized trade write.';
   end if;
+
+  select status into v_prev_status from public.trades where id = v_trade_id;
 
   insert into public.trades (
     id, requester_id, recipient_id, requester_teach_skill, requester_learn_skill,
     recipient_teach_skill, recipient_learn_skill, goal, session_count,
     session_minutes, format, status, completed_sessions, notes, updated_at
   ) values (
-    (p_trade->>'id')::uuid, v_req, v_rec,
+    v_trade_id, v_req, v_rec,
     p_trade->>'requesterTeachSkill', p_trade->>'requesterLearnSkill',
     p_trade->>'recipientTeachSkill', p_trade->>'recipientLearnSkill',
     coalesce(p_trade->>'goal', ''),
     coalesce((p_trade->>'sessionCount')::integer, 2),
     coalesce((p_trade->>'sessionMinutes')::integer, 45),
     coalesce(p_trade->>'format', 'online'),
-    coalesce(p_trade->>'status', 'pending'),
+    v_new_status,
     coalesce((p_trade->>'completedSessions')::integer, 0),
     coalesce(p_trade->>'notes', ''),
     now()
@@ -504,6 +534,12 @@ begin
     notes = excluded.notes,
     updated_at = now()
   where v_uid in (public.trades.requester_id, public.trades.recipient_id);
+
+  if v_new_status = 'completed' and coalesce(v_prev_status, '') <> 'completed' then
+    update public.profiles
+    set completed_swaps = completed_swaps + 1, updated_at = now()
+    where id in (v_req, v_rec);
+  end if;
 end;
 $$;
 
@@ -565,7 +601,46 @@ begin
 end;
 $$;
 
--- Save session
+-- Mark all incoming messages in a conversation as read by current user
+create or replace function public.skillswap_mark_conversation_read(
+  p_session_token text,
+  p_conversation_id uuid
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_uid uuid := public.verify_app_session(p_session_token);
+begin
+  if v_uid is null then
+    raise exception 'Unauthorized session.';
+  end if;
+
+  if not exists (
+    select 1 from public.conversations c
+    where c.id = p_conversation_id and v_uid = any(c.participant_ids)
+  ) then
+    raise exception 'Unauthorized conversation read update.';
+  end if;
+
+  update public.messages
+  set read_by = array_append(read_by, v_uid)
+  where conversation_id = p_conversation_id
+    and sender_id <> v_uid
+    and not (v_uid = any(read_by));
+
+  update public.notifications
+  set is_read = true
+  where user_id = v_uid
+    and type = 'message'
+    and entity_id = p_conversation_id::text
+    and is_read = false;
+end;
+$$;
+
+-- Save session + increment trade completed_sessions atomically on completion
 create or replace function public.skillswap_save_session(p_session_token text, p_session jsonb)
 returns void
 language plpgsql
@@ -574,22 +649,28 @@ set search_path = public, extensions
 as $$
 declare
   v_uid uuid := public.verify_app_session(p_session_token);
+  v_session_id uuid := (p_session->>'id')::uuid;
+  v_trade_id uuid := (p_session->>'tradeId')::uuid;
+  v_new_status text := coalesce(p_session->>'status', 'proposed');
+  v_prev_status text;
   v_participants uuid[] := (select array_agg(x::uuid) from jsonb_array_elements_text(p_session->'participantIds') as x);
 begin
   if v_uid is null or not (v_uid = any(v_participants)) then
     raise exception 'Unauthorized session write.';
   end if;
 
+  select status into v_prev_status from public.sessions where id = v_session_id;
+
   insert into public.sessions (id, trade_id, participant_ids, proposed_by, start_at, timezone, duration_minutes, status, meeting_mode, notes)
   values (
-    (p_session->>'id')::uuid,
-    (p_session->>'tradeId')::uuid,
+    v_session_id,
+    v_trade_id,
     v_participants,
     (p_session->>'proposedBy')::uuid,
     (p_session->>'startAt')::timestamptz,
     coalesce(p_session->>'timezone', 'UTC'),
     coalesce((p_session->>'durationMinutes')::integer, 45),
-    coalesce(p_session->>'status', 'proposed'),
+    v_new_status,
     coalesce(p_session->>'meetingMode', 'online'),
     coalesce(p_session->>'notes', '')
   )
@@ -597,10 +678,18 @@ begin
     status = excluded.status,
     start_at = excluded.start_at,
     proposed_by = excluded.proposed_by;
+
+  if v_new_status = 'completed' and coalesce(v_prev_status, '') <> 'completed' then
+    update public.trades
+    set
+      completed_sessions = least(session_count, completed_sessions + 1),
+      updated_at = now()
+    where id = v_trade_id;
+  end if;
 end;
 $$;
 
--- Insert review
+-- Insert review + recalculate reviewee rating_avg & rating_count
 create or replace function public.skillswap_insert_review(p_session_token text, p_review jsonb)
 returns void
 language plpgsql
@@ -609,6 +698,9 @@ set search_path = public, extensions
 as $$
 declare
   v_uid uuid := public.verify_app_session(p_session_token);
+  v_reviewee uuid := (p_review->>'revieweeId')::uuid;
+  v_avg numeric(3,2);
+  v_cnt integer;
 begin
   if v_uid is null or v_uid <> (p_review->>'reviewerId')::uuid then
     raise exception 'Unauthorized review write.';
@@ -619,13 +711,23 @@ begin
     (p_review->>'id')::uuid,
     (p_review->>'tradeId')::uuid,
     v_uid,
-    (p_review->>'revieweeId')::uuid,
+    v_reviewee,
     (p_review->>'rating')::integer,
     (p_review->>'clarity')::integer,
     (p_review->>'reliability')::integer,
     p_review->>'comment',
     coalesce((p_review->>'goalsAchieved')::boolean, true)
-  );
+  )
+  on conflict (trade_id, reviewer_id) do nothing;
+
+  select coalesce(round(avg(rating)::numeric, 2), 0.00), count(*)
+  into v_avg, v_cnt
+  from public.reviews
+  where reviewee_id = v_reviewee;
+
+  update public.profiles
+  set rating_avg = v_avg, rating_count = v_cnt, updated_at = now()
+  where id = v_reviewee;
 end;
 $$;
 
@@ -794,6 +896,66 @@ begin
     delete from public.blocked_users where user_id = v_uid and blocked_user_id = p_target_user_id;
   else
     insert into public.blocked_users (user_id, blocked_user_id) values (v_uid, p_target_user_id);
+  end if;
+end;
+$$;
+
+-- Insert persistent activity notification
+create or replace function public.skillswap_insert_notification(p_session_token text, p_notif jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_uid uuid := public.verify_app_session(p_session_token);
+  v_target_user uuid := (p_notif->>'userId')::uuid;
+begin
+  if v_uid is null or v_target_user is null then
+    raise exception 'Unauthorized notification write.';
+  end if;
+
+  insert into public.notifications (id, user_id, actor_id, type, title, body, entity_id, is_read, created_at)
+  values (
+    (p_notif->>'id')::uuid,
+    v_target_user,
+    coalesce(nullif(p_notif->>'actorId', '')::uuid, v_uid),
+    coalesce(p_notif->>'type', 'trade_request'),
+    coalesce(p_notif->>'title', 'New activity'),
+    coalesce(p_notif->>'body', ''),
+    nullif(p_notif->>'entityId', ''),
+    coalesce((p_notif->>'read')::boolean, false),
+    coalesce((p_notif->>'createdAt')::timestamptz, now())
+  )
+  on conflict (id) do nothing;
+end;
+$$;
+
+-- Mark one or all notifications read for current user
+create or replace function public.skillswap_mark_notifications_read(
+  p_session_token text,
+  p_notification_id uuid default null
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_uid uuid := public.verify_app_session(p_session_token);
+begin
+  if v_uid is null then
+    raise exception 'Unauthorized notification read update.';
+  end if;
+
+  if p_notification_id is null then
+    update public.notifications
+    set is_read = true
+    where user_id = v_uid and is_read = false;
+  else
+    update public.notifications
+    set is_read = true
+    where id = p_notification_id and user_id = v_uid;
   end if;
 end;
 $$;

@@ -1,8 +1,15 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createBlankUserProfile } from '../data/seedData';
+import {
+  connectRealtime,
+  disconnectRealtime,
+  emitRealtimeBroadcast,
+  type RealtimeMessageEnvelope,
+} from '../lib/realtimeClient';
 import {
   apiLoginWithUsername,
   apiLogoutSession,
+  apiRefreshWorkspace,
   apiRestoreSession,
   apiSignupWithUsername,
   hasStoredSession,
@@ -10,12 +17,13 @@ import {
   syncWorkspaceAction,
   type AuthResponsePayload,
 } from '../lib/supabaseService';
-import { dedupeLanguages } from '../utils/profileFields';
 import type {
+  ActivityNotification,
   ChallengeEntry,
   ChatMessage,
   CommunityChallenge,
   Conversation,
+  NotificationKind,
   ProficiencyLevel,
   Review,
   Roadmap,
@@ -26,10 +34,16 @@ import type {
   UserProfile,
 } from '../types/skillswap';
 import {
+  markConversationMessagesRead,
+  markMatchingNotificationsRead,
+  upsertById,
+} from '../utils/activityHelpers';
+import {
   buildDeterministicRoadmap,
   computeProfileCompletion,
   validateRoadmapJson,
 } from '../utils/matching';
+import { dedupeLanguages } from '../utils/profileFields';
 
 interface WorkspaceState {
   activeUser: UserProfile | null;
@@ -45,6 +59,7 @@ interface WorkspaceState {
   challengeEntries: ChallengeEntry[];
   blockedByUser: Record<string, string[]>;
   reports: SafetyReport[];
+  notifications: ActivityNotification[];
   notificationPrefs: {
     tradeRequests: boolean;
     sessionReminders: boolean;
@@ -67,6 +82,7 @@ function createEmptyWorkspace(): WorkspaceState {
     challengeEntries: [],
     blockedByUser: {},
     reports: [],
+    notifications: [],
     notificationPrefs: {
       tradeRequests: true,
       sessionReminders: true,
@@ -81,8 +97,37 @@ export interface ToastNotice {
   message: string;
 }
 
+const READ_CURSORS_KEY = 'skillswap_read_cursors_v1';
+
+function readLocalReadCursors(userId: string): Record<string, string> {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return {};
+    const raw = window.localStorage.getItem(READ_CURSORS_KEY);
+    if (!raw) return {};
+    const all = JSON.parse(raw) as Record<string, Record<string, string>>;
+    return all[userId] ?? {};
+  } catch {
+    return {};
+  }
+}
+
+function saveLocalReadCursor(userId: string, conversationId: string, iso: string) {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const raw = window.localStorage.getItem(READ_CURSORS_KEY);
+    const all = raw ? (JSON.parse(raw) as Record<string, Record<string, string>>) : {};
+    all[userId] = { ...(all[userId] ?? {}), [conversationId]: iso };
+    window.localStorage.setItem(READ_CURSORS_KEY, JSON.stringify(all));
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
 export function useSkillSwapState() {
   const [state, setState] = useState<WorkspaceState>(() => createEmptyWorkspace());
+  const stateRef = useRef<WorkspaceState>(state);
+  stateRef.current = state;
+
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [isRestoringSession, setIsRestoringSession] = useState<boolean>(() => hasStoredSession());
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
@@ -102,38 +147,48 @@ export function useSkillSwapState() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  const hydrateFromAuthResponse = useCallback(
-    (res: AuthResponsePayload) => {
-      setAuthBearerToken(res.token);
-      setAuthToken(res.token);
+  const hydrateFromAuthResponse = useCallback((res: AuthResponsePayload) => {
+    setAuthBearerToken(res.token);
+    setAuthToken(res.token);
 
-      const ws = res.workspace ?? {};
-      const user = ws.activeUser ?? res.profile;
-      const uid = user.id;
+    const ws = res.workspace ?? {};
+    const user = ws.activeUser ?? res.profile;
+    const uid = user.id;
+    const cursors = readLocalReadCursors(uid);
+    const hydratedMessages = (Array.isArray(ws.messages) ? ws.messages : []).map((m) => {
+      const cursorIso = cursors[m.conversationId];
+      if (
+        cursorIso &&
+        m.senderId !== uid &&
+        !m.readBy.includes(uid) &&
+        m.createdAt <= cursorIso
+      ) {
+        return { ...m, readBy: [...m.readBy, uid] };
+      }
+      return m;
+    });
 
-      setState((prev) => ({
-        ...prev,
-        activeUser: user,
-        profiles: Array.isArray(ws.profiles) && ws.profiles.length > 0 ? ws.profiles : [user],
-        trades: Array.isArray(ws.trades) ? ws.trades : [],
-        conversations: Array.isArray(ws.conversations) ? ws.conversations : [],
-        messages: Array.isArray(ws.messages) ? ws.messages : [],
-        sessions: Array.isArray(ws.sessions) ? ws.sessions : [],
-        reviews: Array.isArray(ws.reviews) ? ws.reviews : [],
-        roadmaps: Array.isArray(ws.roadmaps) ? ws.roadmaps : [],
-        challenges: Array.isArray(ws.challenges) ? ws.challenges : [],
-        challengeEntries: Array.isArray(ws.challengeEntries) ? ws.challengeEntries : [],
-        bookmarksByUser: Array.isArray(ws.bookmarks) ? { [uid]: ws.bookmarks } : {},
-        blockedByUser: Array.isArray(ws.blockedIds) ? { [uid]: ws.blockedIds } : {},
-        reports: Array.isArray(ws.reports) ? ws.reports : [],
-      }));
-    },
-    []
-  );
+    setState((prev) => ({
+      ...prev,
+      activeUser: user,
+      profiles: Array.isArray(ws.profiles) && ws.profiles.length > 0 ? ws.profiles : [user],
+      trades: Array.isArray(ws.trades) ? ws.trades : [],
+      conversations: Array.isArray(ws.conversations) ? ws.conversations : [],
+      messages: hydratedMessages,
+      sessions: Array.isArray(ws.sessions) ? ws.sessions : [],
+      reviews: Array.isArray(ws.reviews) ? ws.reviews : [],
+      roadmaps: Array.isArray(ws.roadmaps) ? ws.roadmaps : [],
+      challenges: Array.isArray(ws.challenges) ? ws.challenges : [],
+      challengeEntries: Array.isArray(ws.challengeEntries) ? ws.challengeEntries : [],
+      bookmarksByUser: Array.isArray(ws.bookmarks) ? { [uid]: ws.bookmarks } : {},
+      blockedByUser: Array.isArray(ws.blockedIds) ? { [uid]: ws.blockedIds } : {},
+      reports: Array.isArray(ws.reports) ? ws.reports : [],
+      notifications: Array.isArray(ws.notifications) ? ws.notifications : [],
+    }));
+  }, []);
 
   useEffect(() => {
     let active = true;
-    // Clear any stale legacy unauthenticated browser caches from previous versions
     try {
       localStorage.removeItem('skillswap_state_v1');
       localStorage.removeItem('skillswap_state_v2');
@@ -159,6 +214,214 @@ export function useSkillSwapState() {
       active = false;
     };
   }, [hydrateFromAuthResponse]);
+
+  const activeUserId = state.activeUser?.id ?? '';
+  const activeUsername = state.activeUser?.username ?? '';
+  const isAuthenticated = Boolean(authToken && state.activeUser && activeUsername);
+
+  const handleRealtimeEvent = useCallback(
+    (event: RealtimeMessageEnvelope) => {
+      const uid = stateRef.current.activeUser?.id;
+      if (!uid) return;
+      const payload = event.payload as Record<string, unknown> | undefined;
+      if (!payload) return;
+
+      switch (event.type) {
+        case 'profile:updated': {
+          const prof = payload as unknown as UserProfile;
+          if (!prof.id) return;
+          setState((prev) => ({
+            ...prev,
+            profiles: upsertById(prev.profiles, prof, false),
+            activeUser: prev.activeUser?.id === prof.id ? prof : prev.activeUser,
+          }));
+          break;
+        }
+        case 'trade:updated': {
+          const trade = payload as unknown as Trade;
+          if (!trade.id || (trade.requesterId !== uid && trade.recipientId !== uid)) return;
+          const isNew = !stateRef.current.trades.some((t) => t.id === trade.id);
+          setState((prev) => ({
+            ...prev,
+            trades: upsertById(prev.trades, trade, true),
+          }));
+          if (stateRef.current.notificationPrefs.tradeRequests) {
+            if (isNew && trade.recipientId === uid) {
+              pushToast('New skill exchange request received!', 'info');
+            } else if (trade.status === 'accepted') {
+              pushToast('Your skill exchange request was accepted!', 'success');
+            } else if (trade.status === 'countered') {
+              pushToast('Partner sent a counter-offer on your exchange.', 'info');
+            } else if (trade.status === 'declined') {
+              pushToast('An exchange request was declined.', 'info');
+            } else if (trade.status === 'completed') {
+              pushToast('Skill exchange marked completed! Reviews unlocked.', 'success');
+            }
+          }
+          break;
+        }
+        case 'conversation:updated': {
+          const conv = payload as unknown as Conversation;
+          if (!conv.id || !conv.participantIds?.includes(uid)) return;
+          setState((prev) => ({
+            ...prev,
+            conversations: upsertById(prev.conversations, conv, true).sort((a, b) =>
+              b.lastMessageAt.localeCompare(a.lastMessageAt)
+            ),
+          }));
+          break;
+        }
+        case 'message:created': {
+          const msg = payload as unknown as ChatMessage;
+          if (!msg.id || !msg.conversationId) return;
+          const conv = stateRef.current.conversations.find((c) => c.id === msg.conversationId);
+          if (conv && !conv.participantIds.includes(uid)) return;
+          const alreadyExists = stateRef.current.messages.some((m) => m.id === msg.id);
+          if (alreadyExists) return;
+          setState((prev) => ({
+            ...prev,
+            messages: upsertById(prev.messages, msg, false),
+            conversations: prev.conversations
+              .map((c) =>
+                c.id === msg.conversationId
+                  ? { ...c, lastMessage: msg.text, lastMessageAt: msg.createdAt }
+                  : c
+              )
+              .sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt)),
+          }));
+          if (msg.senderId !== uid && stateRef.current.notificationPrefs.messages) {
+            const sender = stateRef.current.profiles.find((p) => p.id === msg.senderId);
+            pushToast(
+              `New message from ${sender?.displayName || sender?.username || 'partner'}`,
+              'info'
+            );
+          }
+          break;
+        }
+        case 'messages:read': {
+          const convId = String(payload.conversationId ?? '');
+          const readerId = String(payload.readerId ?? '');
+          if (!convId || !readerId) return;
+          setState((prev) => ({
+            ...prev,
+            messages: prev.messages.map((m) =>
+              m.conversationId === convId && m.senderId !== readerId && !m.readBy.includes(readerId)
+                ? { ...m, readBy: [...m.readBy, readerId] }
+                : m
+            ),
+          }));
+          break;
+        }
+        case 'session:updated': {
+          const session = payload as unknown as Session;
+          if (!session.id || !session.participantIds?.includes(uid)) return;
+          setState((prev) => ({
+            ...prev,
+            sessions: upsertById(prev.sessions, session, true),
+          }));
+          if (stateRef.current.notificationPrefs.sessionReminders) {
+            pushToast(`Session updated: ${session.status}.`, 'info');
+          }
+          break;
+        }
+        case 'review:created': {
+          const review = payload as unknown as Review;
+          if (!review.id) return;
+          setState((prev) => {
+            const nextReviews = upsertById(prev.reviews, review, true);
+            const forUser = nextReviews.filter((r) => r.revieweeId === review.revieweeId);
+            const avg =
+              forUser.reduce((sum, r) => sum + r.rating, 0) / Math.max(1, forUser.length);
+            return {
+              ...prev,
+              reviews: nextReviews,
+              profiles: prev.profiles.map((p) =>
+                p.id === review.revieweeId
+                  ? { ...p, ratingAvg: Number(avg.toFixed(1)), ratingCount: forUser.length }
+                  : p
+              ),
+              activeUser:
+                prev.activeUser?.id === review.revieweeId
+                  ? {
+                      ...prev.activeUser,
+                      ratingAvg: Number(avg.toFixed(1)),
+                      ratingCount: forUser.length,
+                    }
+                  : prev.activeUser,
+            };
+          });
+          break;
+        }
+        case 'notification:new': {
+          const notif = payload as unknown as ActivityNotification;
+          if (!notif.id || notif.userId !== uid) return;
+          setState((prev) => ({
+            ...prev,
+            notifications: upsertById(prev.notifications, notif, true).slice(0, 60),
+          }));
+          break;
+        }
+        default:
+          break;
+      }
+    },
+    [pushToast]
+  );
+
+  useEffect(() => {
+    if (!isAuthenticated || !authToken || !activeUserId) {
+      disconnectRealtime();
+      return;
+    }
+
+    const cleanup = connectRealtime({
+      userId: activeUserId,
+      token: authToken,
+      onEvent: handleRealtimeEvent,
+      onReconnected: async () => {
+        const refreshed = await apiRefreshWorkspace();
+        if (refreshed) {
+          hydrateFromAuthResponse(refreshed);
+        }
+      },
+    });
+
+    return () => {
+      cleanup();
+    };
+  }, [isAuthenticated, authToken, activeUserId, handleRealtimeEvent, hydrateFromAuthResponse]);
+
+  const dispatchPartnerNotification = useCallback(
+    async (input: {
+      targetUserId: string;
+      type: NotificationKind;
+      title: string;
+      body: string;
+      entityId?: string;
+    }) => {
+      const actorId = stateRef.current.activeUser?.id;
+      if (!actorId || !input.targetUserId || input.targetUserId === actorId) return;
+      const notif: ActivityNotification = {
+        id: crypto.randomUUID(),
+        userId: input.targetUserId,
+        actorId,
+        type: input.type,
+        title: input.title,
+        body: input.body,
+        entityId: input.entityId,
+        read: false,
+        createdAt: new Date().toISOString(),
+      };
+      await syncWorkspaceAction('insertNotification', notif);
+      await emitRealtimeBroadcast({
+        type: 'notification:new',
+        payload: notif,
+        targetUserIds: [input.targetUserId],
+        senderId: actorId,
+      });
+    },
+    []
+  );
 
   const loginWithUsername = useCallback(
     async (username: string, password: string): Promise<{ error?: string }> => {
@@ -188,6 +451,7 @@ export function useSkillSwapState() {
   );
 
   const logout = useCallback(async () => {
+    disconnectRealtime();
     await apiLogoutSession();
     setAuthToken(null);
     setState(createEmptyWorkspace());
@@ -195,7 +459,6 @@ export function useSkillSwapState() {
   }, [pushToast]);
 
   const activeUser = state.activeUser ?? createBlankUserProfile({ username: '', displayName: '' });
-  const isAuthenticated = Boolean(authToken && state.activeUser && state.activeUser.username);
 
   const activeBookmarks = useMemo(
     () => (state.activeUser ? state.bookmarksByUser[state.activeUser.id] ?? [] : []),
@@ -209,6 +472,8 @@ export function useSkillSwapState() {
 
   const updateProfile = useCallback(
     async (updated: UserProfile) => {
+      const current = stateRef.current.activeUser;
+      if (!current) return;
       const cleanedLanguages = dedupeLanguages(updated.languages);
       const normalizedProfile: UserProfile = {
         ...updated,
@@ -217,25 +482,30 @@ export function useSkillSwapState() {
       const complete = computeProfileCompletion(normalizedProfile);
       const nextProfile: UserProfile = {
         ...normalizedProfile,
-        username: activeUser.username,
+        id: current.id,
+        username: current.username,
         profileComplete: complete,
         isDemo: false,
       };
       setState((prev) => ({
         ...prev,
         activeUser: nextProfile,
-        profiles: prev.profiles.some((p) => p.id === nextProfile.id)
-          ? prev.profiles.map((p) => (p.id === nextProfile.id ? nextProfile : p))
-          : [nextProfile, ...prev.profiles],
+        profiles: upsertById(prev.profiles, nextProfile, true),
       }));
       const res = await syncWorkspaceAction('saveProfile', nextProfile);
+      await emitRealtimeBroadcast({
+        type: 'profile:updated',
+        payload: nextProfile,
+        targetUserIds: 'all',
+        senderId: current.id,
+      });
       if (res.error) {
         pushToast(`Saved in view (Sync notice: ${res.error})`, 'info');
       } else {
-        pushToast('Profile saved and completion updated.');
+        pushToast('Profile saved and updated.');
       }
     },
-    [activeUser.username, pushToast]
+    [pushToast]
   );
 
   const createExchangeRequest = useCallback(
@@ -248,11 +518,13 @@ export function useSkillSwapState() {
       sessionMinutes: 30 | 45 | 60;
       format: SessionFormat;
     }) => {
+      const currentUser = stateRef.current.activeUser;
+      if (!currentUser) return null;
       const now = new Date().toISOString();
       const tradeId = crypto.randomUUID();
       const newTrade: Trade = {
         id: tradeId,
-        requesterId: activeUser.id,
+        requesterId: currentUser.id,
         recipientId: input.recipientId,
         requesterTeachSkill: input.requesterTeachSkill,
         requesterLearnSkill: input.requesterLearnSkill,
@@ -273,7 +545,7 @@ export function useSkillSwapState() {
       const newConv: Conversation = {
         id: convId,
         tradeId,
-        participantIds: [activeUser.id, input.recipientId],
+        participantIds: [currentUser.id, input.recipientId],
         lastMessage: `Proposed exchange: ${input.requesterTeachSkill} ↔ ${input.requesterLearnSkill}`,
         lastMessageAt: now,
       };
@@ -281,10 +553,10 @@ export function useSkillSwapState() {
       const introMsg: ChatMessage = {
         id: crypto.randomUUID(),
         conversationId: convId,
-        senderId: activeUser.id,
+        senderId: currentUser.id,
         text: `Exchange request sent: I teach ${input.requesterTeachSkill} in exchange for learning ${input.requesterLearnSkill}. Goal: ${input.goal}`,
         messageType: 'status_update',
-        readBy: [activeUser.id],
+        readBy: [currentUser.id],
         createdAt: now,
       };
 
@@ -297,11 +569,42 @@ export function useSkillSwapState() {
 
       await syncWorkspaceAction('saveTrade', newTrade);
       await syncWorkspaceAction('saveConversation', newConv);
-      await syncWorkspaceAction('insertMessage', introMsg);
+      await syncWorkspaceAction('insertMessage', {
+        ...introMsg,
+        recipientIds: [currentUser.id, input.recipientId],
+      });
+
+      const senderLabel = currentUser.displayName || currentUser.username || 'A partner';
+      await emitRealtimeBroadcast({
+        type: 'trade:updated',
+        payload: newTrade,
+        targetUserIds: [input.recipientId],
+        senderId: currentUser.id,
+      });
+      await emitRealtimeBroadcast({
+        type: 'conversation:updated',
+        payload: newConv,
+        targetUserIds: [input.recipientId],
+        senderId: currentUser.id,
+      });
+      await emitRealtimeBroadcast({
+        type: 'message:created',
+        payload: introMsg,
+        targetUserIds: [input.recipientId],
+        senderId: currentUser.id,
+      });
+      await dispatchPartnerNotification({
+        targetUserId: input.recipientId,
+        type: 'trade_request',
+        title: `New trade request from ${senderLabel}`,
+        body: `${input.requesterTeachSkill} ↔ ${input.requesterLearnSkill} (${input.sessionCount}× ${input.sessionMinutes}m)`,
+        entityId: tradeId,
+      });
+
       pushToast('Skill exchange request sent.');
       return newTrade;
     },
-    [activeUser.id, pushToast]
+    [dispatchPartnerNotification, pushToast]
   );
 
   const updateTradeStatus = useCallback(
@@ -315,65 +618,68 @@ export function useSkillSwapState() {
         notes?: string;
       }
     ) => {
+      const snapshot = stateRef.current;
+      const currentUser = snapshot.activeUser;
+      const existingTrade = snapshot.trades.find((t) => t.id === tradeId);
+      if (!existingTrade || !currentUser) return;
+
       const now = new Date().toISOString();
-      let updatedTrade: Trade | null = null;
-      let statusMsg: ChatMessage | null = null;
-      let updatedConv: Conversation | null = null;
+      const updatedTrade: Trade = {
+        ...existingTrade,
+        status,
+        sessionCount: counterTerms?.sessionCount ?? existingTrade.sessionCount,
+        sessionMinutes: counterTerms?.sessionMinutes ?? existingTrade.sessionMinutes,
+        goal: counterTerms?.goal ?? existingTrade.goal,
+        notes: counterTerms?.notes ?? existingTrade.notes,
+        updatedAt: now,
+      };
 
-      setState((prev) => {
-        const nextTrades = prev.trades.map((t) => {
-          if (t.id !== tradeId) return t;
-          updatedTrade = {
-            ...t,
-            status,
-            sessionCount: counterTerms?.sessionCount ?? t.sessionCount,
-            sessionMinutes: counterTerms?.sessionMinutes ?? t.sessionMinutes,
-            goal: counterTerms?.goal ?? t.goal,
-            notes: counterTerms?.notes ?? t.notes,
-            updatedAt: now,
-          };
-          return updatedTrade;
-        });
+      const conv = snapshot.conversations.find((c) => c.tradeId === tradeId);
+      const labelMap: Record<Trade['status'], string> = {
+        pending: 'Exchange marked pending.',
+        countered: `Counter-offer sent (${updatedTrade.sessionCount}x ${updatedTrade.sessionMinutes}m).`,
+        accepted: 'Exchange accepted! You can now schedule your first session.',
+        declined: 'Exchange request was declined.',
+        completed: 'Exchange marked as completed! Reviews are now unlocked.',
+        cancelled: 'Exchange was cancelled.',
+      };
+      const statusText = labelMap[status];
 
-        let nextConvs = prev.conversations;
-        let nextMsgs = prev.messages;
-        const conv = prev.conversations.find((c) => c.tradeId === tradeId);
-        if (conv && updatedTrade && prev.activeUser) {
-          const labelMap: Record<Trade['status'], string> = {
-            pending: 'Exchange marked pending.',
-            countered: `Counter-offer sent (${updatedTrade.sessionCount}x ${updatedTrade.sessionMinutes}m).`,
-            accepted: 'Exchange accepted! You can now schedule your first session.',
-            declined: 'Exchange request was declined.',
-            completed: 'Exchange marked as completed! Reviews are now unlocked.',
-            cancelled: 'Exchange was cancelled.',
-          };
-          const text = labelMap[status];
-          statusMsg = {
+      const statusMsg: ChatMessage | null = conv
+        ? {
             id: crypto.randomUUID(),
             conversationId: conv.id,
-            senderId: prev.activeUser.id,
-            text,
+            senderId: currentUser.id,
+            text: statusText,
             messageType: 'status_update',
-            readBy: [prev.activeUser.id],
+            readBy: [currentUser.id],
             createdAt: now,
-          };
-          updatedConv = { ...conv, lastMessage: text, lastMessageAt: now };
-          nextConvs = prev.conversations.map((c) => (c.id === conv.id ? updatedConv! : c));
-          nextMsgs = [...prev.messages, statusMsg];
-        }
+          }
+        : null;
+
+      const updatedConv: Conversation | null = conv
+        ? { ...conv, lastMessage: statusText, lastMessageAt: now }
+        : null;
+
+      setState((prev) => {
+        const nextTrades = prev.trades.map((t) => (t.id === tradeId ? updatedTrade : t));
+        const nextConvs = updatedConv
+          ? prev.conversations.map((c) => (c.id === updatedConv.id ? updatedConv : c))
+          : prev.conversations;
+        const nextMsgs = statusMsg ? [...prev.messages, statusMsg] : prev.messages;
 
         let nextProfiles = prev.profiles;
         let nextActiveUser = prev.activeUser;
-        if (status === 'completed' && updatedTrade) {
-          const t = updatedTrade as Trade;
+        if (status === 'completed' && existingTrade.status !== 'completed') {
           nextProfiles = prev.profiles.map((p) =>
-            p.id === t.requesterId || p.id === t.recipientId
+            p.id === updatedTrade.requesterId || p.id === updatedTrade.recipientId
               ? { ...p, completedSwaps: p.completedSwaps + 1 }
               : p
           );
           if (
             nextActiveUser &&
-            (nextActiveUser.id === t.requesterId || nextActiveUser.id === t.recipientId)
+            (nextActiveUser.id === updatedTrade.requesterId ||
+              nextActiveUser.id === updatedTrade.recipientId)
           ) {
             nextActiveUser = {
               ...nextActiveUser,
@@ -392,9 +698,62 @@ export function useSkillSwapState() {
         };
       });
 
-      if (updatedTrade) await syncWorkspaceAction('saveTrade', updatedTrade);
+      const tradeSyncRes = await syncWorkspaceAction('saveTrade', updatedTrade);
+      if (tradeSyncRes.error) {
+        pushToast(`Trade status sync issue: ${tradeSyncRes.error}`, 'error');
+      }
       if (updatedConv) await syncWorkspaceAction('saveConversation', updatedConv);
-      if (statusMsg) await syncWorkspaceAction('insertMessage', statusMsg);
+      if (statusMsg) {
+        await syncWorkspaceAction('insertMessage', {
+          ...statusMsg,
+          recipientIds: [updatedTrade.requesterId, updatedTrade.recipientId],
+        });
+      }
+
+      const partnerId =
+        updatedTrade.requesterId === currentUser.id
+          ? updatedTrade.recipientId
+          : updatedTrade.requesterId;
+      const actorName = currentUser.displayName || currentUser.username || 'Partner';
+
+      await emitRealtimeBroadcast({
+        type: 'trade:updated',
+        payload: updatedTrade,
+        targetUserIds: [partnerId],
+        senderId: currentUser.id,
+      });
+      if (updatedConv) {
+        await emitRealtimeBroadcast({
+          type: 'conversation:updated',
+          payload: updatedConv,
+          targetUserIds: [partnerId],
+          senderId: currentUser.id,
+        });
+      }
+      if (statusMsg) {
+        await emitRealtimeBroadcast({
+          type: 'message:created',
+          payload: statusMsg,
+          targetUserIds: [partnerId],
+          senderId: currentUser.id,
+        });
+      }
+
+      const notifTypeMap: Record<Trade['status'], NotificationKind> = {
+        pending: 'trade_request',
+        accepted: 'trade_accepted',
+        countered: 'trade_countered',
+        declined: 'trade_declined',
+        completed: 'trade_completed',
+        cancelled: 'trade_cancelled',
+      };
+      await dispatchPartnerNotification({
+        targetUserId: partnerId,
+        type: notifTypeMap[status],
+        title: `${actorName} ${status === 'countered' ? 'sent a counter-offer' : `${status} your trade`}`,
+        body: `${updatedTrade.requesterTeachSkill} ↔ ${updatedTrade.requesterLearnSkill}`,
+        entityId: tradeId,
+      });
 
       const toastLabels: Record<Trade['status'], string> = {
         pending: 'Trade updated.',
@@ -406,22 +765,33 @@ export function useSkillSwapState() {
       };
       pushToast(toastLabels[status]);
     },
-    [pushToast]
+    [dispatchPartnerNotification, pushToast]
   );
 
   const incrementTradeProgress = useCallback(
     async (tradeId: string) => {
-      let updated: Trade | null = null;
+      const existing = stateRef.current.trades.find((t) => t.id === tradeId);
+      const currentUser = stateRef.current.activeUser;
+      if (!existing || !currentUser) return;
+      const nextCount = Math.min(existing.sessionCount, existing.completedSessions + 1);
+      const updated: Trade = {
+        ...existing,
+        completedSessions: nextCount,
+        updatedAt: new Date().toISOString(),
+      };
       setState((prev) => ({
         ...prev,
-        trades: prev.trades.map((t) => {
-          if (t.id !== tradeId) return t;
-          const nextCount = Math.min(t.sessionCount, t.completedSessions + 1);
-          updated = { ...t, completedSessions: nextCount, updatedAt: new Date().toISOString() };
-          return updated;
-        }),
+        trades: prev.trades.map((t) => (t.id === tradeId ? updated : t)),
       }));
-      if (updated) await syncWorkspaceAction('saveTrade', updated);
+      await syncWorkspaceAction('saveTrade', updated);
+      const partnerId =
+        updated.requesterId === currentUser.id ? updated.recipientId : updated.requesterId;
+      await emitRealtimeBroadcast({
+        type: 'trade:updated',
+        payload: updated,
+        targetUserIds: [partnerId],
+        senderId: currentUser.id,
+      });
       pushToast('Session progress logged.');
     },
     [pushToast]
@@ -430,32 +800,143 @@ export function useSkillSwapState() {
   const sendMessage = useCallback(
     async (conversationId: string, text: string) => {
       const trimmed = text.trim();
-      if (!trimmed) return;
+      const snapshot = stateRef.current;
+      const currentUser = snapshot.activeUser;
+      if (!trimmed || !currentUser) return;
+
       const now = new Date().toISOString();
+      const conv = snapshot.conversations.find((c) => c.id === conversationId);
       const msg: ChatMessage = {
         id: crypto.randomUUID(),
         conversationId,
-        senderId: activeUser.id,
+        senderId: currentUser.id,
         text: trimmed,
         messageType: 'text',
-        readBy: [activeUser.id],
+        readBy: [currentUser.id],
         createdAt: now,
       };
-      let updatedConv: Conversation | null = null;
+      const updatedConv: Conversation | null = conv
+        ? { ...conv, lastMessage: trimmed, lastMessageAt: now }
+        : null;
+
       setState((prev) => ({
         ...prev,
         messages: [...prev.messages, msg],
-        conversations: prev.conversations.map((c) => {
-          if (c.id !== conversationId) return c;
-          updatedConv = { ...c, lastMessage: trimmed, lastMessageAt: now };
-          return updatedConv;
-        }),
+        conversations: updatedConv
+          ? prev.conversations
+              .map((c) => (c.id === conversationId ? updatedConv : c))
+              .sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt))
+          : prev.conversations,
       }));
-      await syncWorkspaceAction('insertMessage', msg);
+
+      const participantIds = conv?.participantIds ?? [];
+      await syncWorkspaceAction('insertMessage', { ...msg, recipientIds: participantIds });
       if (updatedConv) await syncWorkspaceAction('saveConversation', updatedConv);
+
+      const targets = participantIds.filter((id) => id !== currentUser.id);
+      if (targets.length > 0) {
+        await emitRealtimeBroadcast({
+          type: 'message:created',
+          payload: msg,
+          targetUserIds: targets,
+          senderId: currentUser.id,
+        });
+        if (updatedConv) {
+          await emitRealtimeBroadcast({
+            type: 'conversation:updated',
+            payload: updatedConv,
+            targetUserIds: targets,
+            senderId: currentUser.id,
+          });
+        }
+        const senderLabel = currentUser.displayName || currentUser.username || 'Partner';
+        for (const targetId of targets) {
+          await dispatchPartnerNotification({
+            targetUserId: targetId,
+            type: 'message',
+            title: `New message from ${senderLabel}`,
+            body: trimmed.slice(0, 90),
+            entityId: conversationId,
+          });
+        }
+      }
     },
-    [activeUser.id]
+    [dispatchPartnerNotification]
   );
+
+  const markConversationRead = useCallback(async (conversationId: string) => {
+    const snapshot = stateRef.current;
+    const currentUser = snapshot.activeUser;
+    if (!currentUser || !conversationId) return;
+
+    const { messages: nextMessages, markedCount } = markConversationMessagesRead(
+      snapshot.messages,
+      conversationId,
+      currentUser.id
+    );
+    const hasUnreadNotifs = snapshot.notifications.some(
+      (n) =>
+        n.userId === currentUser.id &&
+        !n.read &&
+        n.type === 'message' &&
+        n.entityId === conversationId
+    );
+    if (markedCount === 0 && !hasUnreadNotifs) return;
+
+    const convMessages = snapshot.messages.filter((m) => m.conversationId === conversationId);
+    const latestIso =
+      convMessages.length > 0
+        ? convMessages[convMessages.length - 1].createdAt
+        : new Date().toISOString();
+    saveLocalReadCursor(currentUser.id, conversationId, latestIso);
+
+    setState((prev) => ({
+      ...prev,
+      messages: markConversationMessagesRead(prev.messages, conversationId, currentUser.id).messages,
+      notifications: markMatchingNotificationsRead(prev.notifications, currentUser.id, {
+        conversationId,
+      }),
+    }));
+
+    const conv = snapshot.conversations.find((c) => c.id === conversationId);
+    const participantIds = conv?.participantIds ?? [];
+    await syncWorkspaceAction('markConversationRead', {
+      conversationId,
+      participantIds,
+    });
+
+    const targets = participantIds.filter((id) => id !== currentUser.id);
+    if (targets.length > 0) {
+      await emitRealtimeBroadcast({
+        type: 'messages:read',
+        payload: { conversationId, readerId: currentUser.id },
+        targetUserIds: targets,
+        senderId: currentUser.id,
+      });
+    }
+  }, []);
+
+  const markNotificationRead = useCallback(async (notificationId: string) => {
+    const uid = stateRef.current.activeUser?.id;
+    if (!uid) return;
+    setState((prev) => ({
+      ...prev,
+      notifications: markMatchingNotificationsRead(prev.notifications, uid, { notificationId }),
+    }));
+    await syncWorkspaceAction('markNotificationsRead', { notificationId });
+  }, []);
+
+  const markAllNotificationsRead = useCallback(async () => {
+    const uid = stateRef.current.activeUser?.id;
+    if (!uid) return;
+    const hasUnread = stateRef.current.notifications.some((n) => n.userId === uid && !n.read);
+    if (!hasUnread) return;
+    setState((prev) => ({
+      ...prev,
+      notifications: markMatchingNotificationsRead(prev.notifications, uid, {}),
+    }));
+    await syncWorkspaceAction('markNotificationsRead', {});
+  }, []);
 
   const proposeSession = useCallback(
     async (input: {
@@ -466,14 +947,17 @@ export function useSkillSwapState() {
       meetingMode: SessionFormat;
       notes: string;
     }) => {
-      const trade = state.trades.find((t) => t.id === input.tradeId);
-      if (!trade) return;
+      const snapshot = stateRef.current;
+      const currentUser = snapshot.activeUser;
+      const trade = snapshot.trades.find((t) => t.id === input.tradeId);
+      if (!trade || !currentUser) return;
+
       const now = new Date().toISOString();
       const session: Session = {
         id: crypto.randomUUID(),
         tradeId: trade.id,
         participantIds: [trade.requesterId, trade.recipientId],
-        proposedBy: activeUser.id,
+        proposedBy: currentUser.id,
         startAt: input.startAt,
         timezone: input.timezone,
         durationMinutes: input.durationMinutes,
@@ -483,7 +967,7 @@ export function useSkillSwapState() {
         createdAt: now,
       };
 
-      const conv = state.conversations.find((c) => c.tradeId === trade.id);
+      const conv = snapshot.conversations.find((c) => c.tradeId === trade.id);
       let proposalMsg: ChatMessage | null = null;
       let updatedConv: Conversation | null = null;
 
@@ -497,11 +981,11 @@ export function useSkillSwapState() {
         proposalMsg = {
           id: crypto.randomUUID(),
           conversationId: conv.id,
-          senderId: activeUser.id,
+          senderId: currentUser.id,
           text: `Proposed session: ${readableDate} (${input.durationMinutes} min · ${input.meetingMode})${input.notes ? ` — ${input.notes}` : ''}`,
           messageType: 'session_proposal',
           sessionId: session.id,
-          readBy: [activeUser.id],
+          readBy: [currentUser.id],
           createdAt: now,
         };
         updatedConv = {
@@ -516,38 +1000,77 @@ export function useSkillSwapState() {
         sessions: [session, ...prev.sessions],
         messages: proposalMsg ? [...prev.messages, proposalMsg] : prev.messages,
         conversations: updatedConv
-          ? prev.conversations.map((c) => (c.id === updatedConv!.id ? updatedConv! : c))
+          ? prev.conversations.map((c) => (c.id === updatedConv.id ? updatedConv : c))
           : prev.conversations,
       }));
 
       await syncWorkspaceAction('saveSession', session);
-      if (proposalMsg) await syncWorkspaceAction('insertMessage', proposalMsg);
+      if (proposalMsg) {
+        await syncWorkspaceAction('insertMessage', {
+          ...proposalMsg,
+          recipientIds: [trade.requesterId, trade.recipientId],
+        });
+      }
       if (updatedConv) await syncWorkspaceAction('saveConversation', updatedConv);
+
+      const partnerId =
+        trade.requesterId === currentUser.id ? trade.recipientId : trade.requesterId;
+      const actorName = currentUser.displayName || currentUser.username || 'Partner';
+      await emitRealtimeBroadcast({
+        type: 'session:updated',
+        payload: session,
+        targetUserIds: [partnerId],
+        senderId: currentUser.id,
+      });
+      if (proposalMsg) {
+        await emitRealtimeBroadcast({
+          type: 'message:created',
+          payload: proposalMsg,
+          targetUserIds: [partnerId],
+          senderId: currentUser.id,
+        });
+      }
+      if (updatedConv) {
+        await emitRealtimeBroadcast({
+          type: 'conversation:updated',
+          payload: updatedConv,
+          targetUserIds: [partnerId],
+          senderId: currentUser.id,
+        });
+      }
+      await dispatchPartnerNotification({
+        targetUserId: partnerId,
+        type: 'session_proposed',
+        title: `${actorName} proposed a session`,
+        body: `${input.durationMinutes} min (${input.meetingMode})`,
+        entityId: trade.id,
+      });
+
       pushToast('Session time proposed.');
     },
-    [state.trades, state.conversations, activeUser.id, pushToast]
+    [dispatchPartnerNotification, pushToast]
   );
 
   const updateSessionStatus = useCallback(
     async (sessionId: string, status: Session['status'], newStartAt?: string) => {
-      let updated: Session | null = null;
-      setState((prev) => {
-        const nextSessions = prev.sessions.map((s) => {
-          if (s.id !== sessionId) return s;
-          updated = {
-            ...s,
-            status,
-            startAt: newStartAt ?? s.startAt,
-            proposedBy: newStartAt && prev.activeUser ? prev.activeUser.id : s.proposedBy,
-          };
-          return updated;
-        });
+      const snapshot = stateRef.current;
+      const currentUser = snapshot.activeUser;
+      const existing = snapshot.sessions.find((s) => s.id === sessionId);
+      if (!existing || !currentUser) return;
 
+      const updated: Session = {
+        ...existing,
+        status,
+        startAt: newStartAt ?? existing.startAt,
+        proposedBy: newStartAt ? currentUser.id : existing.proposedBy,
+      };
+
+      setState((prev) => {
+        const nextSessions = prev.sessions.map((s) => (s.id === sessionId ? updated : s));
         let nextTrades = prev.trades;
-        if (status === 'completed' && updated) {
-          const s = updated as Session;
+        if (status === 'completed' && existing.status !== 'completed') {
           nextTrades = prev.trades.map((t) =>
-            t.id === s.tradeId
+            t.id === updated.tradeId
               ? {
                   ...t,
                   completedSessions: Math.min(t.sessionCount, t.completedSessions + 1),
@@ -556,13 +1079,38 @@ export function useSkillSwapState() {
               : t
           );
         }
-
         return { ...prev, sessions: nextSessions, trades: nextTrades };
       });
-      if (updated) await syncWorkspaceAction('saveSession', updated);
+
+      await syncWorkspaceAction('saveSession', updated);
+      const targets = updated.participantIds.filter((id) => id !== currentUser.id);
+      if (targets.length > 0) {
+        await emitRealtimeBroadcast({
+          type: 'session:updated',
+          payload: updated,
+          targetUserIds: targets,
+          senderId: currentUser.id,
+        });
+        const actorName = currentUser.displayName || currentUser.username || 'Partner';
+        const kindMap: Record<Session['status'], NotificationKind> = {
+          proposed: 'session_proposed',
+          confirmed: 'session_confirmed',
+          completed: 'session_completed',
+          cancelled: 'session_cancelled',
+        };
+        for (const targetId of targets) {
+          await dispatchPartnerNotification({
+            targetUserId: targetId,
+            type: kindMap[status],
+            title: `${actorName} marked session ${status}`,
+            body: `${updated.durationMinutes} min (${updated.meetingMode})`,
+            entityId: updated.tradeId,
+          });
+        }
+      }
       pushToast(`Session ${status}.`);
     },
-    [pushToast]
+    [dispatchPartnerNotification, pushToast]
   );
 
   const submitReview = useCallback(
@@ -575,17 +1123,20 @@ export function useSkillSwapState() {
       comment: string;
       goalsAchieved: boolean;
     }) => {
-      const trade = state.trades.find((t) => t.id === input.tradeId);
+      const snapshot = stateRef.current;
+      const currentUser = snapshot.activeUser;
+      if (!currentUser) return;
+      const trade = snapshot.trades.find((t) => t.id === input.tradeId);
       if (!trade || trade.status !== 'completed') {
         pushToast('Reviews can only be submitted after a completed trade.', 'error');
         return;
       }
-      if (trade.requesterId !== activeUser.id && trade.recipientId !== activeUser.id) {
+      if (trade.requesterId !== currentUser.id && trade.recipientId !== currentUser.id) {
         pushToast('Only trade participants can leave a review.', 'error');
         return;
       }
-      const already = state.reviews.some(
-        (r) => r.tradeId === input.tradeId && r.reviewerId === activeUser.id
+      const already = snapshot.reviews.some(
+        (r) => r.tradeId === input.tradeId && r.reviewerId === currentUser.id
       );
       if (already) {
         pushToast('You have already reviewed this trade.', 'error');
@@ -595,7 +1146,7 @@ export function useSkillSwapState() {
       const review: Review = {
         id: crypto.randomUUID(),
         tradeId: input.tradeId,
-        reviewerId: activeUser.id,
+        reviewerId: currentUser.id,
         revieweeId: input.revieweeId,
         rating: input.rating,
         clarity: input.clarity,
@@ -618,7 +1169,7 @@ export function useSkillSwapState() {
               ? {
                   ...p,
                   ratingAvg: Number(avg.toFixed(1)),
-                  ratingCount: p.ratingCount + 1,
+                  ratingCount: revieweeReviews.length,
                 }
               : p
           ),
@@ -626,9 +1177,22 @@ export function useSkillSwapState() {
       });
 
       await syncWorkspaceAction('insertReview', review);
+      await emitRealtimeBroadcast({
+        type: 'review:created',
+        payload: review,
+        targetUserIds: 'all',
+        senderId: currentUser.id,
+      });
+      await dispatchPartnerNotification({
+        targetUserId: input.revieweeId,
+        type: 'review',
+        title: `${currentUser.displayName || currentUser.username} left a ${input.rating}★ review`,
+        body: review.comment.slice(0, 90),
+        entityId: input.tradeId,
+      });
       pushToast('Review submitted and partner rating updated.');
     },
-    [state.trades, state.reviews, activeUser.id, pushToast]
+    [dispatchPartnerNotification, pushToast]
   );
 
   const generateRoadmap = useCallback(
@@ -639,14 +1203,16 @@ export function useSkillSwapState() {
       hoursPerWeek: number;
       tradeId?: string;
     }) => {
+      const uid = stateRef.current.activeUser?.id ?? '';
       const fallback = buildDeterministicRoadmap({
-        userId: activeUser.id,
+        userId: uid,
         tradeId: params.tradeId,
         skillName: params.skillName,
         currentLevel: params.currentLevel,
         targetGoal: params.targetGoal,
         hoursPerWeek: params.hoursPerWeek,
       });
+      if (!uid) return fallback;
 
       let result: Roadmap = fallback;
       const controller = new AbortController();
@@ -686,7 +1252,7 @@ export function useSkillSwapState() {
       );
       return result;
     },
-    [activeUser.id, pushToast]
+    [pushToast]
   );
 
   const updateRoadmap = useCallback(async (roadmap: Roadmap) => {
@@ -700,27 +1266,27 @@ export function useSkillSwapState() {
 
   const toggleBookmark = useCallback(
     async (targetUserId: string) => {
-      const currentlySaved = activeBookmarks.includes(targetUserId);
-      setState((prev) => {
-        const current = prev.bookmarksByUser[activeUser.id] ?? [];
-        const next = currentlySaved
-          ? current.filter((id) => id !== targetUserId)
-          : [...current, targetUserId];
-        return {
-          ...prev,
-          bookmarksByUser: {
-            ...prev.bookmarksByUser,
-            [activeUser.id]: next,
-          },
-        };
-      });
+      const uid = stateRef.current.activeUser?.id;
+      if (!uid) return;
+      const current = stateRef.current.bookmarksByUser[uid] ?? [];
+      const currentlySaved = current.includes(targetUserId);
+      const next = currentlySaved
+        ? current.filter((id) => id !== targetUserId)
+        : [...current, targetUserId];
+      setState((prev) => ({
+        ...prev,
+        bookmarksByUser: {
+          ...prev.bookmarksByUser,
+          [uid]: next,
+        },
+      }));
       await syncWorkspaceAction('toggleBookmark', {
         targetUserId,
         isBookmarked: !currentlySaved,
       });
       pushToast(currentlySaved ? 'Removed from bookmarks.' : 'Saved to bookmarks.', 'info');
     },
-    [activeBookmarks, activeUser.id, pushToast]
+    [pushToast]
   );
 
   const createChallenge = useCallback(
@@ -754,10 +1320,12 @@ export function useSkillSwapState() {
 
   const submitChallengeEntry = useCallback(
     async (challengeId: string, submissionText: string, proofNotes: string) => {
+      const uid = stateRef.current.activeUser?.id;
+      if (!uid) return;
       const entry: ChallengeEntry = {
         id: crypto.randomUUID(),
         challengeId,
-        userId: activeUser.id,
+        userId: uid,
         submissionText: submissionText.trim(),
         proofNotes: proofNotes.trim(),
         status: 'verified',
@@ -768,40 +1336,42 @@ export function useSkillSwapState() {
         challengeEntries: [
           entry,
           ...prev.challengeEntries.filter(
-            (e) => !(e.challengeId === challengeId && e.userId === activeUser.id)
+            (e) => !(e.challengeId === challengeId && e.userId === uid)
           ),
         ],
       }));
       await syncWorkspaceAction('upsertChallengeEntry', entry);
       pushToast('Challenge entry recorded and badge unlocked!');
     },
-    [activeUser.id, pushToast]
+    [pushToast]
   );
 
   const toggleBlockUser = useCallback(
     async (targetUserId: string) => {
-      const isBlocked = activeBlockedIds.includes(targetUserId);
-      setState((prev) => {
-        const current = prev.blockedByUser[activeUser.id] ?? [];
-        const next = isBlocked
-          ? current.filter((id) => id !== targetUserId)
-          : [...current, targetUserId];
-        return {
-          ...prev,
-          blockedByUser: { ...prev.blockedByUser, [activeUser.id]: next },
-        };
-      });
+      const uid = stateRef.current.activeUser?.id;
+      if (!uid) return;
+      const current = stateRef.current.blockedByUser[uid] ?? [];
+      const isBlocked = current.includes(targetUserId);
+      const next = isBlocked
+        ? current.filter((id) => id !== targetUserId)
+        : [...current, targetUserId];
+      setState((prev) => ({
+        ...prev,
+        blockedByUser: { ...prev.blockedByUser, [uid]: next },
+      }));
       await syncWorkspaceAction('toggleBlock', { targetUserId });
       pushToast(isBlocked ? 'User unblocked.' : 'User blocked from your Discover feed.', 'info');
     },
-    [activeBlockedIds, activeUser.id, pushToast]
+    [pushToast]
   );
 
   const submitSafetyReport = useCallback(
     async (reportedUserId: string, reason: string, details: string) => {
+      const uid = stateRef.current.activeUser?.id;
+      if (!uid) return;
       const report: SafetyReport = {
         id: crypto.randomUUID(),
-        reporterId: activeUser.id,
+        reporterId: uid,
         reportedUserId,
         reason,
         details: details.trim(),
@@ -815,7 +1385,7 @@ export function useSkillSwapState() {
       await syncWorkspaceAction('insertReport', report);
       pushToast('Safety report submitted for review.');
     },
-    [activeUser.id, pushToast]
+    [pushToast]
   );
 
   const updateNotificationPrefs = useCallback(
@@ -824,6 +1394,11 @@ export function useSkillSwapState() {
       pushToast('Notification preferences updated.');
     },
     [pushToast]
+  );
+
+  const unreadNotificationsCount = useMemo(
+    () => state.notifications.filter((n) => n.userId === activeUserId && !n.read).length,
+    [state.notifications, activeUserId]
   );
 
   return {
@@ -842,6 +1417,8 @@ export function useSkillSwapState() {
     activeBookmarks,
     activeBlockedIds,
     reports: state.reports,
+    notifications: state.notifications,
+    unreadNotificationsCount,
     notificationPrefs: state.notificationPrefs,
     toasts,
     dismissToast,
@@ -854,6 +1431,9 @@ export function useSkillSwapState() {
     updateTradeStatus,
     incrementTradeProgress,
     sendMessage,
+    markConversationRead,
+    markNotificationRead,
+    markAllNotificationsRead,
     proposeSession,
     updateSessionStatus,
     submitReview,

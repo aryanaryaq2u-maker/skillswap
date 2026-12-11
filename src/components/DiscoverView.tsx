@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type {
+  ActivityNotification,
   MatchExplanation,
   SkillCategory,
   UserProfile,
@@ -29,8 +30,13 @@ interface DiscoverViewProps {
   onQuickTrade: (profile?: UserProfile) => void;
   onOpenProfileEditor: () => void;
   onOpenSettings: () => void;
+  notifications: ActivityNotification[];
   pendingNotificationsCount: number;
+  onMarkNotificationRead: (id: string) => void;
+  onMarkAllNotificationsRead: () => void;
   onOpenTrades: () => void;
+  onOpenMessages: () => void;
+  onOpenSchedule: () => void;
 }
 
 export function DiscoverView({
@@ -45,8 +51,13 @@ export function DiscoverView({
   onQuickTrade,
   onOpenProfileEditor,
   onOpenSettings,
+  notifications,
   pendingNotificationsCount,
+  onMarkNotificationRead,
+  onMarkAllNotificationsRead,
   onOpenTrades,
+  onOpenMessages,
+  onOpenSchedule,
 }: DiscoverViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [availableNowOnly, setAvailableNowOnly] = useState(false);
@@ -153,20 +164,68 @@ export function DiscoverView({
               )}
             </button>
             {notifOpen && (
-              <div className="absolute right-0 mt-2 w-72 rounded-2xl border border-white/10 bg-[#131A35] p-4 shadow-xl z-30">
-                <p className="text-xs font-semibold text-white mb-1">Exchange Activity</p>
-                <p className="text-xs text-slate-400 leading-relaxed">
-                  {pendingNotificationsCount > 0
-                    ? `You have ${pendingNotificationsCount} incoming or active exchange item(s) waiting.`
-                    : 'You are all caught up on requests and sessions.'}
-                </p>
+              <div className="absolute right-0 mt-2 w-80 rounded-2xl border border-white/10 bg-[#131A35] p-3.5 shadow-2xl z-30 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 px-1">
+                  <p className="text-xs font-semibold text-white">Notifications</p>
+                  {notifications.some((n) => !n.read) && (
+                    <button
+                      type="button"
+                      onClick={onMarkAllNotificationsRead}
+                      className="text-[11px] font-medium text-violet-300 hover:text-violet-200"
+                    >
+                      Mark all read
+                    </button>
+                  )}
+                </div>
+
+                {notifications.length === 0 ? (
+                  <p className="px-1 py-2 text-xs text-slate-400 leading-relaxed">
+                    {pendingNotificationsCount > 0
+                      ? `You have ${pendingNotificationsCount} incoming or active item(s) waiting.`
+                      : 'You are all caught up on requests, messages, and sessions.'}
+                  </p>
+                ) : (
+                  <div className="max-h-64 overflow-y-auto space-y-1.5 pr-0.5">
+                    {notifications.slice(0, 10).map((n) => (
+                      <button
+                        key={n.id}
+                        type="button"
+                        onClick={() => {
+                          onMarkNotificationRead(n.id);
+                          setNotifOpen(false);
+                          if (n.type === 'message') onOpenMessages();
+                          else if (n.type.startsWith('session_')) onOpenSchedule();
+                          else onOpenTrades();
+                        }}
+                        className={`w-full rounded-xl border p-2.5 text-left transition-colors ${
+                          n.read
+                            ? 'border-white/[0.05] bg-white/[0.02] text-slate-400 hover:bg-white/[0.04]'
+                            : 'border-violet-500/30 bg-violet-600/15 text-slate-100 hover:bg-violet-600/25'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="text-xs font-semibold text-white truncate">{n.title}</p>
+                          {!n.read && (
+                            <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-violet-400" />
+                          )}
+                        </div>
+                        {n.body && (
+                          <p className="mt-0.5 text-[11px] text-slate-300 line-clamp-2">
+                            {n.body}
+                          </p>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 <button
                   type="button"
                   onClick={() => {
                     setNotifOpen(false);
                     onOpenTrades();
                   }}
-                  className="mt-3 w-full rounded-lg bg-violet-600/25 py-1.5 text-xs font-medium text-violet-200 hover:bg-violet-600/35"
+                  className="w-full rounded-lg bg-violet-600/25 py-1.5 text-xs font-medium text-violet-200 hover:bg-violet-600/35"
                 >
                   View My Trades
                 </button>
