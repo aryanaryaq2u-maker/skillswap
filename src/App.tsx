@@ -109,6 +109,17 @@ export default function App() {
     </div>
   );
 
+  if (store.isRestoringSession) {
+    return (
+      <div className="min-h-dvh bg-gradient-to-br from-[#090D1E] via-[#0C1127] to-[#111633] text-slate-100 flex items-center justify-center px-4">
+        <div className="flex flex-col items-center gap-3 text-center">
+          <div className="h-9 w-9 rounded-full border-2 border-violet-500/30 border-t-violet-400 animate-spin" />
+          <p className="text-sm font-medium text-slate-300">Restoring your SkillSwap session...</p>
+        </div>
+      </div>
+    );
+  }
+
   if (!store.isAuthenticated) {
     return (
       <>

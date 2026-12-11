@@ -34,12 +34,65 @@ export interface AuthResponsePayload {
   error?: string;
 }
 
+const SESSION_STORAGE_KEY = 'skillswap_session_v1';
+
+interface StoredSessionRecord {
+  token: string;
+  transport: 'api' | 'supabase-direct';
+}
+
 let inMemoryBearerToken: string | null = null;
 let directSessionToken: string | null = null;
 let activeTransport: 'api' | 'supabase-direct' = 'api';
 let apiEndpointUnavailable = false;
 
 let cachedSupabaseClient: SupabaseClient | null | undefined;
+
+function saveStoredSession(token: string, transport: 'api' | 'supabase-direct') {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(
+        SESSION_STORAGE_KEY,
+        JSON.stringify({ token, transport } satisfies StoredSessionRecord)
+      );
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+function readStoredSession(): StoredSessionRecord | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredSessionRecord>;
+    if (
+      typeof parsed.token === 'string' &&
+      parsed.token.length > 0 &&
+      (parsed.transport === 'api' || parsed.transport === 'supabase-direct')
+    ) {
+      return { token: parsed.token, transport: parsed.transport };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearStoredSession() {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.removeItem(SESSION_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+export function hasStoredSession(): boolean {
+  return readStoredSession() !== null;
+}
 
 function getDirectSupabaseClient(): SupabaseClient | null {
   if (cachedSupabaseClient !== undefined) {
@@ -66,6 +119,7 @@ export function setAuthBearerToken(token: string | null) {
   if (!token) {
     directSessionToken = null;
     activeTransport = 'api';
+    clearStoredSession();
   }
 }
 
@@ -283,7 +337,9 @@ async function directSupabaseSignup(input: {
   const resObj = data as { session_token: string; profile: Record<string, unknown> };
   const profile = mapDbProfileToClient(resObj.profile);
   directSessionToken = resObj.session_token;
+  inMemoryBearerToken = resObj.session_token;
   activeTransport = 'supabase-direct';
+  saveStoredSession(resObj.session_token, 'supabase-direct');
 
   const wsRes = await client.rpc('skillswap_fetch_workspace', {
     p_session_token: resObj.session_token,
@@ -329,7 +385,9 @@ async function directSupabaseLogin(input: {
   const resObj = data as { session_token: string; profile: Record<string, unknown> };
   const profile = mapDbProfileToClient(resObj.profile);
   directSessionToken = resObj.session_token;
+  inMemoryBearerToken = resObj.session_token;
   activeTransport = 'supabase-direct';
+  saveStoredSession(resObj.session_token, 'supabase-direct');
 
   const wsRes = await client.rpc('skillswap_fetch_workspace', {
     p_session_token: resObj.session_token,
@@ -385,6 +443,8 @@ export async function apiSignupWithUsername(input: {
     }
     activeTransport = 'api';
     directSessionToken = null;
+    inMemoryBearerToken = json.token;
+    saveStoredSession(json.token, 'api');
     return json as AuthResponsePayload;
   } catch {
     apiEndpointUnavailable = true;
@@ -429,10 +489,90 @@ export async function apiLoginWithUsername(input: {
     }
     activeTransport = 'api';
     directSessionToken = null;
+    inMemoryBearerToken = json.token;
+    saveStoredSession(json.token, 'api');
     return json as AuthResponsePayload;
   } catch {
     apiEndpointUnavailable = true;
     return directSupabaseLogin(input);
+  }
+}
+
+export async function apiRestoreSession(): Promise<AuthResponsePayload | null> {
+  const saved = readStoredSession();
+  if (!saved) return null;
+
+  const restoreDirect = async (token: string): Promise<AuthResponsePayload | null> => {
+    const client = getDirectSupabaseClient();
+    if (!client) return null;
+    const { data, error } = await client.rpc('skillswap_fetch_workspace', {
+      p_session_token: token,
+    });
+    if (error || !data) {
+      clearStoredSession();
+      return null;
+    }
+    const workspace = mapDbWorkspaceToClient(data as Record<string, unknown>);
+    if (!workspace.activeUser) {
+      clearStoredSession();
+      return null;
+    }
+    directSessionToken = token;
+    inMemoryBearerToken = token;
+    activeTransport = 'supabase-direct';
+    saveStoredSession(token, 'supabase-direct');
+    return {
+      token,
+      profile: workspace.activeUser,
+      workspace,
+      storageMode: 'supabase',
+    };
+  };
+
+  if (saved.transport === 'supabase-direct') {
+    return restoreDirect(saved.token);
+  }
+
+  try {
+    const resp = await fetch('/api/workspace', {
+      headers: {
+        Authorization: `Bearer ${saved.token}`,
+      },
+    });
+    if (resp.status === 404 || resp.status >= 502) {
+      apiEndpointUnavailable = true;
+      return restoreDirect(saved.token);
+    }
+    if (!resp.ok) {
+      clearStoredSession();
+      return null;
+    }
+    const contentType = resp.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      apiEndpointUnavailable = true;
+      return restoreDirect(saved.token);
+    }
+    const json = (await resp.json()) as {
+      workspace?: AuthResponsePayload['workspace'];
+      storageMode?: 'supabase' | 'local-server';
+    };
+    const activeUser = json.workspace?.activeUser;
+    if (!activeUser) {
+      clearStoredSession();
+      return null;
+    }
+    activeTransport = 'api';
+    directSessionToken = null;
+    inMemoryBearerToken = saved.token;
+    return {
+      token: saved.token,
+      profile: activeUser,
+      workspace: json.workspace,
+      storageMode: json.storageMode,
+    };
+  } catch {
+    apiEndpointUnavailable = true;
+    return restoreDirect(saved.token);
   }
 }
 
@@ -444,6 +584,7 @@ export async function apiLogoutSession(): Promise<void> {
   inMemoryBearerToken = null;
   directSessionToken = null;
   activeTransport = 'api';
+  clearStoredSession();
 
   if (transport === 'supabase-direct' && sbToken) {
     const client = getDirectSupabaseClient();

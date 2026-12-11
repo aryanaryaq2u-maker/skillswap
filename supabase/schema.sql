@@ -431,14 +431,26 @@ begin
     display_name = coalesce(nullif(trim(p_profile->>'displayName'), ''), display_name),
     bio = coalesce(p_profile->>'bio', bio),
     photo_url = coalesce(p_profile->>'photoURL', photo_url),
-    languages = coalesce((select array_agg(x) from jsonb_array_elements_text(p_profile->'languages') as x), languages),
+    languages = case
+      when jsonb_typeof(p_profile->'languages') = 'array' then
+        coalesce((select array_agg(x) from jsonb_array_elements_text(p_profile->'languages') as x), array[]::text[])
+      else languages
+    end,
     location_label = coalesce(p_profile->>'locationLabel', location_label),
     location_visibility = coalesce(p_profile->>'locationVisibility', location_visibility),
     teaching_skills = coalesce(p_profile->'teachingSkills', teaching_skills),
     learning_skills = coalesce(p_profile->'learningSkills', learning_skills),
-    availability = coalesce((select array_agg(x) from jsonb_array_elements_text(p_profile->'availability') as x), availability),
+    availability = case
+      when jsonb_typeof(p_profile->'availability') = 'array' then
+        coalesce((select array_agg(x) from jsonb_array_elements_text(p_profile->'availability') as x), array[]::text[])
+      else availability
+    end,
     available_now = coalesce((p_profile->>'availableNow')::boolean, available_now),
-    session_formats = coalesce((select array_agg(x) from jsonb_array_elements_text(p_profile->'sessionFormats') as x), session_formats),
+    session_formats = case
+      when jsonb_typeof(p_profile->'sessionFormats') = 'array' and jsonb_array_length(p_profile->'sessionFormats') > 0 then
+        coalesce((select array_agg(x) from jsonb_array_elements_text(p_profile->'sessionFormats') as x), session_formats)
+      else session_formats
+    end,
     preferred_style = coalesce(p_profile->>'preferredStyle', preferred_style),
     learning_goals = coalesce(p_profile->>'learningGoals', learning_goals),
     profile_complete = coalesce((p_profile->>'profileComplete')::integer, profile_complete),

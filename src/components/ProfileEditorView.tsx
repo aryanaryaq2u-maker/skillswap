@@ -1,4 +1,4 @@
-import { Plus, Sparkles, Trash2 } from 'lucide-react';
+import { Plus, Sparkles, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { AVAILABILITY_SLOTS, SKILL_CATEGORIES } from '../data/seedData';
 import type {
@@ -10,6 +10,11 @@ import type {
   UserProfile,
 } from '../types/skillswap';
 import { computeProfileCompletion } from '../utils/matching';
+import {
+  addUniqueLanguage,
+  dedupeLanguages,
+  removeLanguageEntry,
+} from '../utils/profileFields';
 import { Avatar } from './Avatar';
 
 interface ProfileEditorViewProps {
@@ -22,7 +27,10 @@ const EDITABLE_CATEGORIES = SKILL_CATEGORIES.filter(
 );
 
 export function ProfileEditorView({ activeUser, onSave }: ProfileEditorViewProps) {
-  const [form, setForm] = useState<UserProfile>(activeUser);
+  const [form, setForm] = useState<UserProfile>(() => ({
+    ...activeUser,
+    languages: dedupeLanguages(activeUser.languages),
+  }));
   const [newTeachName, setNewTeachName] = useState('');
   const [newTeachCategory, setNewTeachCategory] =
     useState<Exclude<SkillCategory, 'All Skills'>>('Coding');
@@ -34,11 +42,15 @@ export function ProfileEditorView({ activeUser, onSave }: ProfileEditorViewProps
   const [newLearnLevel, setNewLearnLevel] = useState<ProficiencyLevel>('Beginner');
 
   const [languageDraft, setLanguageDraft] = useState('');
+  const [languageError, setLanguageError] = useState<string | null>(null);
   const [aiBioLoading, setAiBioLoading] = useState(false);
   const [aiBioError, setAiBioError] = useState<string | null>(null);
 
   useEffect(() => {
-    setForm(activeUser);
+    setForm({
+      ...activeUser,
+      languages: dedupeLanguages(activeUser.languages),
+    });
   }, [activeUser]);
 
   const liveCompletion = computeProfileCompletion(form);
@@ -95,10 +107,23 @@ export function ProfileEditorView({ activeUser, onSave }: ProfileEditorViewProps
   };
 
   const addLanguage = () => {
-    const lang = languageDraft.trim();
-    if (!lang || form.languages.includes(lang)) return;
-    setForm((prev) => ({ ...prev, languages: [...prev.languages, lang] }));
+    setLanguageError(null);
+    const result = addUniqueLanguage(form.languages, languageDraft);
+    if (result.duplicate) {
+      setLanguageError(`"${languageDraft.trim()}" is already in your languages.`);
+      return;
+    }
+    if (!result.added) return;
+    setForm((prev) => ({ ...prev, languages: result.languages }));
     setLanguageDraft('');
+  };
+
+  const removeLanguage = (lang: string) => {
+    setLanguageError(null);
+    setForm((prev) => ({
+      ...prev,
+      languages: removeLanguageEntry(prev.languages, lang),
+    }));
   };
 
   const handleAiPolishBio = async () => {
@@ -463,27 +488,68 @@ export function ProfileEditorView({ activeUser, onSave }: ProfileEditorViewProps
               </div>
             </div>
 
-            <div>
-              <p className="text-xs font-medium text-slate-300 mb-1.5">
-                Languages ({form.languages.length > 0 ? form.languages.join(', ') : 'None added yet'})
+            <div className="space-y-2.5">
+              <p className="text-xs font-medium text-slate-300">
+                Languages ({form.languages.length})
               </p>
+
+              {form.languages.length > 0 ? (
+                <ul
+                  aria-label="Added languages"
+                  className="flex flex-wrap gap-2"
+                >
+                  {form.languages.map((lang) => (
+                    <li
+                      key={lang.toLowerCase()}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#0D132B] pl-3 pr-1.5 py-1 text-xs font-medium text-slate-100"
+                    >
+                      <span>{lang}</span>
+                      <button
+                        type="button"
+                        onClick={() => removeLanguage(lang)}
+                        aria-label={`Remove language ${lang}`}
+                        className="flex h-6 w-6 items-center justify-center rounded-md text-slate-400 hover:bg-white/10 hover:text-rose-400 transition-colors"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-xs text-slate-500">No languages added yet.</p>
+              )}
+
               <div className="flex gap-2">
                 <input
                   type="text"
                   value={languageDraft}
-                  onChange={(e) => setLanguageDraft(e.target.value)}
+                  onChange={(e) => {
+                    setLanguageDraft(e.target.value);
+                    if (languageError) setLanguageError(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      addLanguage();
+                    }
+                  }}
                   placeholder="e.g., English"
                   aria-label="Add language"
-                  className="flex-1 rounded-xl border border-white/10 bg-[#090D1E] px-3 py-2 text-xs text-white placeholder:text-slate-500"
+                  className="flex-1 min-h-[38px] rounded-xl border border-white/10 bg-[#090D1E] px-3 py-2 text-xs text-white placeholder:text-slate-500"
                 />
                 <button
                   type="button"
                   onClick={addLanguage}
-                  className="rounded-xl border border-white/15 bg-white/[0.05] px-3 text-xs font-medium text-white"
+                  className="min-h-[38px] rounded-xl border border-white/15 bg-white/[0.05] px-3 text-xs font-medium text-white hover:bg-white/[0.1] transition-colors"
                 >
                   Add
                 </button>
               </div>
+              {languageError && (
+                <p role="alert" className="text-xs text-amber-300">
+                  {languageError}
+                </p>
+              )}
             </div>
           </div>
         </div>

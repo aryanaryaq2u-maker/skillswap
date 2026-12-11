@@ -3,11 +3,14 @@ import { createBlankUserProfile } from '../data/seedData';
 import {
   apiLoginWithUsername,
   apiLogoutSession,
+  apiRestoreSession,
   apiSignupWithUsername,
+  hasStoredSession,
   setAuthBearerToken,
   syncWorkspaceAction,
   type AuthResponsePayload,
 } from '../lib/supabaseService';
+import { dedupeLanguages } from '../utils/profileFields';
 import type {
   ChallengeEntry,
   ChatMessage,
@@ -81,6 +84,7 @@ export interface ToastNotice {
 export function useSkillSwapState() {
   const [state, setState] = useState<WorkspaceState>(() => createEmptyWorkspace());
   const [authToken, setAuthToken] = useState<string | null>(null);
+  const [isRestoringSession, setIsRestoringSession] = useState<boolean>(() => hasStoredSession());
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
 
   const pushToast = useCallback(
@@ -96,16 +100,6 @@ export function useSkillSwapState() {
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
-  }, []);
-
-  useEffect(() => {
-    // Clear any stale legacy unauthenticated browser caches from previous versions
-    try {
-      localStorage.removeItem('skillswap_state_v1');
-      localStorage.removeItem('skillswap_state_v2');
-    } catch {
-      // Ignore storage access errors
-    }
   }, []);
 
   const hydrateFromAuthResponse = useCallback(
@@ -136,6 +130,35 @@ export function useSkillSwapState() {
     },
     []
   );
+
+  useEffect(() => {
+    let active = true;
+    // Clear any stale legacy unauthenticated browser caches from previous versions
+    try {
+      localStorage.removeItem('skillswap_state_v1');
+      localStorage.removeItem('skillswap_state_v2');
+    } catch {
+      // Ignore storage access errors
+    }
+
+    if (!hasStoredSession()) {
+      setIsRestoringSession(false);
+      return;
+    }
+
+    apiRestoreSession()
+      .then((res) => {
+        if (!active || !res) return;
+        hydrateFromAuthResponse(res);
+      })
+      .finally(() => {
+        if (active) setIsRestoringSession(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [hydrateFromAuthResponse]);
 
   const loginWithUsername = useCallback(
     async (username: string, password: string): Promise<{ error?: string }> => {
@@ -186,9 +209,14 @@ export function useSkillSwapState() {
 
   const updateProfile = useCallback(
     async (updated: UserProfile) => {
-      const complete = computeProfileCompletion(updated);
-      const nextProfile: UserProfile = {
+      const cleanedLanguages = dedupeLanguages(updated.languages);
+      const normalizedProfile: UserProfile = {
         ...updated,
+        languages: cleanedLanguages,
+      };
+      const complete = computeProfileCompletion(normalizedProfile);
+      const nextProfile: UserProfile = {
+        ...normalizedProfile,
         username: activeUser.username,
         profileComplete: complete,
         isDemo: false,
@@ -800,6 +828,7 @@ export function useSkillSwapState() {
 
   return {
     isAuthenticated,
+    isRestoringSession,
     profiles: state.profiles,
     activeUser,
     trades: state.trades,
