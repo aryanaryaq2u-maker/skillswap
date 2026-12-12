@@ -160,7 +160,7 @@ export function ExchangeBuilderModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/65 sm:p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center glass-backdrop sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Propose skill exchange"
@@ -168,10 +168,10 @@ export function ExchangeBuilderModal({
       <form
         onSubmit={handleSubmit}
         data-testid="exchange-builder-modal"
-        className="max-h-[92dvh] w-full sm:max-w-xl flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#10162F] shadow-2xl"
+        className="glass-sheet max-h-[92dvh] w-full sm:max-w-xl flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border"
       >
         {/* Modal Header */}
-        <div className="flex items-center justify-between gap-3 border-b border-slate-200 dark:border-white/[0.08] bg-slate-50/80 dark:bg-[#141C3A] px-5 py-4">
+        <div className="glass-sheet-bar flex items-center justify-between gap-3 border-b border-slate-200/70 dark:border-white/[0.08] px-5 py-4">
           <div className="flex items-center gap-3 min-w-0">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-600 to-indigo-600 text-white shadow-sm">
               <ArrowLeftRight className="h-4.5 w-4.5" />
@@ -215,7 +215,7 @@ export function ExchangeBuilderModal({
           ) : (
             <>
               {/* Partner Card + Live Search Picker */}
-              <div className="rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-[#0D132B] p-3.5 space-y-3">
+              <div className="glass-inner-card rounded-2xl border p-3.5 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                     Exchange Partner
@@ -378,10 +378,10 @@ export function ExchangeBuilderModal({
                 )}
               </div>
 
-              {/* Instagram-Solid Two-Way Skill Swap Cards */}
+              {/* Two-Way Skill Swap Cards */}
               <div className="relative grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {/* Left: You Teach */}
-                <div className="rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-[#121833] p-3.5 space-y-2.5">
+                <div className="glass-inner-card rounded-2xl border p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between">
                     <label
                       htmlFor="i-can-teach"
@@ -426,7 +426,7 @@ export function ExchangeBuilderModal({
                 </div>
 
                 {/* Right: You Learn */}
-                <div className="rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-[#121833] p-3.5 space-y-2.5">
+                <div className="glass-inner-card rounded-2xl border p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between">
                     <label
                       htmlFor="i-want-to-learn"
@@ -614,7 +614,7 @@ export function ExchangeBuilderModal({
         </div>
 
         {availablePartners.length > 0 && (
-          <div className="flex items-center justify-end gap-2.5 border-t border-slate-200 dark:border-white/[0.08] bg-slate-50/90 dark:bg-[#0F152D] px-5 py-3.5">
+          <div className="glass-sheet-bar flex items-center justify-end gap-2.5 border-t border-slate-200/70 dark:border-white/[0.08] px-5 py-3.5">
             <button
               type="button"
               onClick={onClose}

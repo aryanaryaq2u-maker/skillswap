@@ -43,13 +43,13 @@ export function PWAInstallModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm p-3 sm:p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center glass-backdrop p-3 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="pwa-install-modal-title"
       data-testid="pwa-install-modal"
     >
-      <div className="w-full max-w-md rounded-3xl border border-white/15 bg-[#121833] p-6 shadow-2xl space-y-5">
+      <div className="glass-sheet w-full max-w-md rounded-3xl border p-6 space-y-5">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
             <BrandLogo size="lg" />
@@ -79,7 +79,7 @@ export function PWAInstallModal({
         </div>
 
         {showManualSteps ? (
-          <div className="rounded-2xl border border-white/10 bg-[#0D132B] p-4 space-y-3 text-xs text-slate-200">
+          <div className="glass-inner-card rounded-2xl border p-4 space-y-3 text-xs text-slate-200">
             <div className="flex items-center gap-2 font-semibold text-violet-300">
               <Smartphone className="h-4 w-4 shrink-0" />
               <span>
@@ -113,7 +113,7 @@ export function PWAInstallModal({
             )}
           </div>
         ) : (
-          <ul className="rounded-2xl border border-white/10 bg-[#0D132B] p-4 space-y-2.5 text-xs text-slate-200">
+          <ul className="glass-inner-card rounded-2xl border p-4 space-y-2.5 text-xs text-slate-200">
             <li className="flex items-center gap-2.5">
               <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
               <span>One-tap launch directly from your home screen or desktop</span>

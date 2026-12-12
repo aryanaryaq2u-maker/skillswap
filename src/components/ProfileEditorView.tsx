@@ -1,4 +1,6 @@
 import {
+  BookOpen,
+  CalendarClock,
   Camera,
   Check,
   Clock,
@@ -7,12 +9,14 @@ import {
   HelpCircle,
   Moon,
   Plus,
+  SlidersHorizontal,
   Smartphone,
   Sparkles,
   Sun,
   Sunrise,
   Trash2,
   Upload,
+  UserCircle,
   X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -75,6 +79,19 @@ const CATEGORY_HINTS: Record<EditableSkillCategory, string> = {
   Other: 'e.g., Chess Strategy, Gardening, DIY Repairs',
 };
 
+type ProfileEditorTab = 'personal' | 'skills' | 'availability' | 'preferences';
+
+const PROFILE_EDITOR_TABS: {
+  id: ProfileEditorTab;
+  label: string;
+  icon: typeof UserCircle;
+}[] = [
+  { id: 'personal', label: 'Personal Info', icon: UserCircle },
+  { id: 'skills', label: 'Skills', icon: BookOpen },
+  { id: 'availability', label: 'Weekly Availability', icon: CalendarClock },
+  { id: 'preferences', label: 'Preferences', icon: SlidersHorizontal },
+];
+
 export function ProfileEditorView({
   activeUser,
   presence,
@@ -85,6 +102,7 @@ export function ProfileEditorView({
   isIOS,
   onInstallApp,
 }: ProfileEditorViewProps) {
+  const [activeTab, setActiveTab] = useState<ProfileEditorTab>('personal');
   const [form, setForm] = useState<UserProfile>(() => ({
     ...activeUser,
     languages: dedupeLanguages(activeUser.languages),
@@ -331,43 +349,64 @@ export function ProfileEditorView({
         )}
       </div>
 
-      {showInstallOption && onInstallApp && (
-        <section
-          data-testid="profile-pwa-install-card"
-          className="rounded-2xl border border-violet-500/30 bg-[#121833] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-        >
-          <div className="flex items-start sm:items-center gap-3.5">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-violet-600/20 text-violet-300">
-              <Smartphone className="h-5 w-5" />
-            </div>
-            <div>
-              <h2 className="font-display text-sm font-semibold text-white">
-                Install SkillSwap App
-              </h2>
-              <p className="text-xs text-slate-400 mt-0.5">
-                {isInstallable
-                  ? 'Add SkillSwap to your device for faster access and offline support.'
-                  : isIOS
-                  ? 'Add SkillSwap to your iPhone or iPad home screen from Safari.'
-                  : 'Install SkillSwap on your desktop or mobile home screen for app-like access.'}
-              </p>
-            </div>
-          </div>
+      {/* Profile Section Tabs */}
+      <div
+        role="tablist"
+        aria-label="Edit profile sections"
+        data-testid="profile-editor-tablist"
+        className="flex w-full overflow-x-auto gap-1.5 rounded-2xl border border-white/10 bg-[#121833] p-1.5"
+      >
+        {PROFILE_EDITOR_TABS.map((item) => {
+          const Icon = item.icon;
+          const isSelected = activeTab === item.id;
+          const badge =
+            item.id === 'skills'
+              ? form.teachingSkills.length + form.learningSkills.length
+              : item.id === 'availability'
+              ? form.availability.length
+              : item.id === 'preferences'
+              ? form.languages.length
+              : null;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={isSelected}
+              data-testid={`profile-tab-${item.id}`}
+              onClick={() => setActiveTab(item.id)}
+              className={`inline-flex min-h-[40px] flex-1 shrink-0 items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold whitespace-nowrap transition-all ${
+                isSelected
+                  ? 'bg-gradient-to-r from-violet-600 to-indigo-600 text-white shadow-sm'
+                  : 'text-slate-400 hover:bg-white/[0.04] hover:text-white'
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5 shrink-0" />
+              <span>{item.label}</span>
+              {badge !== null && badge > 0 && (
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] tabular-nums leading-none ${
+                    isSelected
+                      ? 'bg-white/20 text-white'
+                      : 'bg-white/[0.07] text-slate-300'
+                  }`}
+                >
+                  {badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
 
-          <button
-            type="button"
-            onClick={onInstallApp}
-            data-testid="profile-install-app-btn"
-            className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-2 rounded-full bg-gradient-to-r from-violet-600 to-indigo-600 px-5 text-xs font-semibold text-white shadow-md shadow-violet-950/40 hover:from-violet-500 hover:to-indigo-500 transition-all"
-          >
-            <Download className="h-4 w-4" />
-            <span>Install App</span>
-          </button>
-        </section>
-      )}
-
-      {/* Basic Info & Profile Picture */}
-      <section className="rounded-2xl border border-white/[0.08] bg-[#121833] p-5 space-y-5">
+      {/* Tab 1: Basic Info & Profile Picture */}
+      {activeTab === 'personal' && (
+      <section
+        role="tabpanel"
+        aria-label="Personal Info"
+        data-testid="profile-panel-personal"
+        className="rounded-2xl border border-white/[0.08] bg-[#121833] p-5 space-y-5"
+      >
         <div className="flex flex-col sm:flex-row sm:items-center gap-4 pb-4 border-b border-white/[0.06]">
           <div className="relative self-start">
             <Avatar
@@ -559,9 +598,16 @@ export function ProfileEditorView({
           {aiBioError && <p className="mt-1 text-xs text-amber-300">{aiBioError}</p>}
         </div>
       </section>
+      )}
 
-      {/* Skills I Can Teach & Skills I Want to Learn */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      {/* Tab 2: Skills I Can Teach & Skills I Want to Learn */}
+      {activeTab === 'skills' && (
+      <div
+        role="tabpanel"
+        aria-label="Skills"
+        data-testid="profile-panel-skills"
+        className="grid grid-cols-1 md:grid-cols-2 gap-4"
+      >
         <section className="rounded-2xl border border-white/[0.08] bg-[#121833] p-5 space-y-3.5">
           <div className="flex items-center justify-between">
             <h2 className="font-display text-base font-semibold text-white">Skills I Can Teach</h2>
@@ -780,9 +826,16 @@ export function ProfileEditorView({
           </div>
         </section>
       </div>
+      )}
 
-      {/* Weekly Availability (Modern Planner) + Session Formats & Languages */}
-      <section className="rounded-2xl border border-white/[0.08] bg-[#121833] p-5 space-y-6">
+      {/* Tab 3: Weekly Availability (Modern Planner) */}
+      {activeTab === 'availability' && (
+      <section
+        role="tabpanel"
+        aria-label="Weekly Availability"
+        data-testid="profile-panel-availability"
+        className="rounded-2xl border border-white/[0.08] bg-[#121833] p-5 space-y-6"
+      >
         <div className="space-y-3.5" data-testid="weekly-availability-planner">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -936,8 +989,18 @@ export function ProfileEditorView({
             )}
           </div>
         </div>
+      </section>
+      )}
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-white/[0.06]">
+      {/* Tab 4: Formats, Languages & Learning Preferences */}
+      {activeTab === 'preferences' && (
+      <section
+        role="tabpanel"
+        aria-label="Preferences"
+        data-testid="profile-panel-preferences"
+        className="rounded-2xl border border-white/[0.08] bg-[#121833] p-5 space-y-5"
+      >
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <p className="text-xs font-medium text-slate-300 mb-2">Session Formats</p>
               <div className="flex gap-2">
@@ -1055,8 +1118,12 @@ export function ProfileEditorView({
           </div>
         </div>
       </section>
+      )}
 
-      <div className="flex justify-end">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <p className="text-xs text-slate-400">
+          Changes across all tabs are saved together when you tap Save Profile Changes.
+        </p>
         <button
           type="submit"
           className="min-h-[44px] rounded-full bg-gradient-to-r from-violet-600 to-indigo-600 px-7 text-sm font-semibold text-white shadow-md shadow-violet-950/50 hover:from-violet-500 hover:to-indigo-500"
@@ -1064,6 +1131,41 @@ export function ProfileEditorView({
           Save Profile Changes
         </button>
       </div>
+
+      {showInstallOption && onInstallApp && (
+        <section
+          data-testid="profile-pwa-install-card"
+          className="rounded-2xl border border-violet-500/30 bg-[#121833] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+        >
+          <div className="flex items-start sm:items-center gap-3.5">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-violet-600/20 text-violet-300">
+              <Smartphone className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="font-display text-sm font-semibold text-white">
+                Install SkillSwap App
+              </h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                {isInstallable
+                  ? 'Add SkillSwap to your device for faster access and offline support.'
+                  : isIOS
+                  ? 'Add SkillSwap to your iPhone or iPad home screen from Safari.'
+                  : 'Install SkillSwap on your desktop or mobile home screen for app-like access.'}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onInstallApp}
+            data-testid="profile-install-app-btn"
+            className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-2 rounded-full bg-gradient-to-r from-violet-600 to-indigo-600 px-5 text-xs font-semibold text-white shadow-md shadow-violet-950/40 hover:from-violet-500 hover:to-indigo-500 transition-all"
+          >
+            <Download className="h-4 w-4" />
+            <span>Install App</span>
+          </button>
+        </section>
+      )}
 
       {cropSource && (
         <ImageCropModal

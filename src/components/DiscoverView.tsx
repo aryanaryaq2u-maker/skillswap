@@ -45,6 +45,8 @@ interface DiscoverViewProps {
   onOpenTrades: () => void;
   onOpenMessages: () => void;
   onOpenSchedule: () => void;
+  heroDismissed?: boolean;
+  onDismissHero?: () => void;
 }
 
 export function DiscoverView({
@@ -67,6 +69,8 @@ export function DiscoverView({
   onOpenTrades,
   onOpenMessages,
   onOpenSchedule,
+  heroDismissed = false,
+  onDismissHero,
 }: DiscoverViewProps) {
   const myPresence = getPresence(activeUser.id, activeUser.lastSeenAt);
   const [searchQuery, setSearchQuery] = useState('');
@@ -76,16 +80,26 @@ export function DiscoverView({
   const [strongMatchesOnly, setStrongMatchesOnly] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
 
-  const scrollStateRef = useRef<DiscoverScrollState>(INITIAL_DISCOVER_SCROLL_STATE);
+  const scrollStateRef = useRef<DiscoverScrollState>({
+    ...INITIAL_DISCOVER_SCROLL_STATE,
+    heroHidden: heroDismissed,
+  });
   const [scrollUi, setScrollUi] = useState<{
     heroHidden: boolean;
     searchHidden: boolean;
     isScrolled: boolean;
   }>({
-    heroHidden: false,
+    heroHidden: heroDismissed,
     searchHidden: false,
     isScrolled: false,
   });
+
+  useEffect(() => {
+    if (heroDismissed) {
+      scrollStateRef.current = { ...scrollStateRef.current, heroHidden: true };
+      setScrollUi((prev) => (prev.heroHidden ? prev : { ...prev, heroHidden: true }));
+    }
+  }, [heroDismissed]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -96,6 +110,9 @@ export function DiscoverView({
       });
       const prev = scrollStateRef.current;
       scrollStateRef.current = next;
+      if (next.heroHidden && !prev.heroHidden) {
+        onDismissHero?.();
+      }
       if (
         next.heroHidden !== prev.heroHidden ||
         next.searchHidden !== prev.searchHidden ||
@@ -111,7 +128,7 @@ export function DiscoverView({
 
     window.addEventListener('scroll', handleScroll, { passive: true });
     return () => window.removeEventListener('scroll', handleScroll);
-  }, []);
+  }, [onDismissHero]);
 
   const rankedProfiles = useMemo(() => {
     const filtered = filterProfiles(profiles, {
@@ -216,7 +233,10 @@ export function DiscoverView({
               )}
             </button>
             {notifOpen && (
-              <div className="absolute right-0 mt-2 w-80 rounded-2xl border border-white/10 bg-[#131A35] p-3.5 shadow-2xl z-30 space-y-2.5">
+              <div
+                data-testid="desktop-notifications-popover"
+                className="glass-popover absolute right-0 mt-2 w-80 rounded-2xl border p-3.5 z-30 space-y-2.5"
+              >
                 <div className="flex items-center justify-between gap-2 px-1">
                   <p className="text-xs font-semibold text-white">Notifications</p>
                   {notifications.some((n) => !n.read) && (
@@ -311,12 +331,12 @@ export function DiscoverView({
         </div>
       </div>
 
-      {/* Hero Heading & Current User Reciprocal Context (removed when scrolling to profile details) */}
+      {/* Hero Heading & Current User Reciprocal Context (hidden for rest of session once scrolled) */}
       <div
         data-testid="discover-hero-section"
-        aria-hidden={scrollUi.heroHidden}
+        aria-hidden={heroDismissed || scrollUi.heroHidden}
         className={
-          scrollUi.heroHidden
+          heroDismissed || scrollUi.heroHidden
             ? 'hidden'
             : 'relative flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between pt-1'
         }

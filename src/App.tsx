@@ -44,6 +44,7 @@ export default function App() {
   const [howItWorksOpen, setHowItWorksOpen] = useState(false);
   const [installGuideOpen, setInstallGuideOpen] = useState(false);
   const [welcomeDismissedInSession, setWelcomeDismissedInSession] = useState(false);
+  const [discoverHeroDismissed, setDiscoverHeroDismissed] = useState(false);
   const [focusedTradeId, setFocusedTradeId] = useState<string | null>(null);
 
   const [themePreference, setThemePreference] = useState<ThemePreference>(() =>
@@ -309,6 +310,8 @@ export default function App() {
               onOpenTrades={() => navigateToView('trades')}
               onOpenMessages={() => navigateToView('messages')}
               onOpenSchedule={() => navigateToView('schedule')}
+              heroDismissed={discoverHeroDismissed}
+              onDismissHero={() => setDiscoverHeroDismissed(true)}
             />
           )}
 

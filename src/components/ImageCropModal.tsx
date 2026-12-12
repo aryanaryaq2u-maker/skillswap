@@ -179,13 +179,13 @@ export function ImageCropModal({ imageSrc, onCancel, onApply }: ImageCropModalPr
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center glass-backdrop p-3 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="crop-modal-title"
       data-testid="image-crop-modal"
     >
-      <div className="w-full max-w-md rounded-3xl border border-white/15 bg-[#121833] p-5 sm:p-6 shadow-2xl space-y-5">
+      <div className="glass-sheet w-full max-w-md rounded-3xl border p-5 sm:p-6 space-y-5">
         <div className="flex items-center justify-between gap-3">
           <div>
             <h2 id="crop-modal-title" className="font-display text-base sm:text-lg font-bold text-white">
@@ -256,7 +256,7 @@ export function ImageCropModal({ imageSrc, onCancel, onApply }: ImageCropModalPr
         </div>
 
         {/* Zoom + Rotate Controls */}
-        <div className="rounded-2xl border border-white/[0.08] bg-[#0D132B] p-3.5 space-y-3">
+        <div className="glass-inner-card rounded-2xl border p-3.5 space-y-3">
           <div className="flex items-center gap-2.5">
             <button
               type="button"

@@ -84,12 +84,15 @@ export function ProfileDetailModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/65 sm:p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center glass-backdrop sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={`${profile.displayName} profile details`}
     >
-      <div className="relative max-h-[92dvh] w-full sm:max-w-2xl overflow-y-auto rounded-t-3xl sm:rounded-3xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#10162F] p-5 sm:p-6 shadow-2xl space-y-6">
+      <div
+        data-testid="profile-detail-modal"
+        className="glass-sheet relative max-h-[92dvh] w-full sm:max-w-2xl overflow-y-auto rounded-t-3xl sm:rounded-3xl border p-5 sm:p-6 space-y-6"
+      >
         {/* Top Row */}
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-center gap-4">
@@ -162,7 +165,7 @@ export function ProfileDetailModal({
         </p>
 
         {/* Profile Match Rating & Compatibility Explanation Box */}
-        <div className="rounded-2xl border border-violet-500/25 bg-[#151D3D] p-4 space-y-3">
+        <div className="glass-inner-card rounded-2xl border border-violet-500/25 p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <p className="text-xs font-semibold text-violet-300">
@@ -220,7 +223,7 @@ export function ProfileDetailModal({
 
         {/* Skills Offered vs Wanted */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="rounded-2xl border border-white/[0.08] bg-[#121833] p-4 space-y-2.5">
+          <div className="glass-inner-card rounded-2xl border p-4 space-y-2.5">
             <h3 className="text-xs font-semibold text-slate-400">Can Teach</h3>
             <ul className="space-y-2">
               {profile.teachingSkills.map((s) => (
@@ -235,7 +238,7 @@ export function ProfileDetailModal({
             </ul>
           </div>
 
-          <div className="rounded-2xl border border-white/[0.08] bg-[#121833] p-4 space-y-2.5">
+          <div className="glass-inner-card rounded-2xl border p-4 space-y-2.5">
             <h3 className="text-xs font-semibold text-slate-400">Wants to Learn</h3>
             <ul className="space-y-2">
               {profile.learningSkills.map((s) => (
@@ -288,7 +291,7 @@ export function ProfileDetailModal({
                 return (
                   <div
                     key={rev.id}
-                    className="rounded-xl border border-white/[0.07] bg-[#121833] p-3 space-y-1"
+                    className="glass-inner-card rounded-xl border p-3 space-y-1"
                   >
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-medium text-white">

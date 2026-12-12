@@ -25,7 +25,7 @@ test('hides hero first when scrolling down toward profile details, then hides se
   assert.equal(state.isScrolled, true);
 });
 
-test('shows search box first immediately when scrolling back up while keeping hero hidden mid-feed', () => {
+test('shows search box first immediately when scrolling back up while keeping hero permanently hidden for session', () => {
   let state = { ...INITIAL_DISCOVER_SCROLL_STATE };
   state = computeDiscoverScrollState(state, { scrollY: 65, now: 100 });
   state = computeDiscoverScrollState(state, { scrollY: 180, now: 600 });
@@ -37,20 +37,18 @@ test('shows search box first immediately when scrolling back up while keeping he
   assert.equal(state.searchHidden, false);
   assert.equal(state.heroHidden, true);
 
-  // Continue scrolling all the way back to top (150 -> 4): hero is restored
-  state = computeDiscoverScrollState(state, { scrollY: 4, now: 1200 });
+  // Continue scrolling all the way back to top (150 -> 0): hero stays hidden for the rest of session
+  state = computeDiscoverScrollState(state, { scrollY: 0, now: 1200 });
   assert.equal(state.searchHidden, false);
-  assert.equal(state.heroHidden, false);
+  assert.equal(state.heroHidden, true);
   assert.equal(state.isScrolled, false);
 });
 
-test('cooldown prevents hero bounce if collapsing hero clamps scrollY immediately', () => {
-  let state = { ...INITIAL_DISCOVER_SCROLL_STATE };
-  state = computeDiscoverScrollState(state, { scrollY: 55, now: 1000 });
+test('preserves heroHidden when initialized as already dismissed in the current session', () => {
+  let state = { ...INITIAL_DISCOVER_SCROLL_STATE, heroHidden: true };
+  state = computeDiscoverScrollState(state, { scrollY: 0, now: 500 });
   assert.equal(state.heroHidden, true);
-
-  // Browser clamps scrollY to 0 right after hero collapses (within 380ms cooldown)
-  state = computeDiscoverScrollState(state, { scrollY: 0, now: 1050 });
+  state = computeDiscoverScrollState(state, { scrollY: 160, now: 1100 });
   assert.equal(state.heroHidden, true);
-  assert.equal(state.searchHidden, false);
+  assert.equal(state.searchHidden, true);
 });

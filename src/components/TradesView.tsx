@@ -414,14 +414,14 @@ export function TradesView({
       {/* Review Modal */}
       {reviewingTrade && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center glass-backdrop p-4"
           role="dialog"
           aria-modal="true"
           aria-label="Submit exchange review"
         >
           <form
             onSubmit={handleReviewSubmit}
-            className="w-full max-w-md rounded-3xl border border-white/10 bg-[#10162F] p-6 space-y-4 shadow-2xl"
+            className="glass-sheet w-full max-w-md rounded-3xl border p-6 space-y-4"
           >
             <div className="flex items-center justify-between">
               <h2 className="font-display text-lg font-bold text-white">

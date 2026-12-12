@@ -26,10 +26,9 @@ export interface ComputeScrollOptions {
 
 /**
  * Pure scroll state machine for DiscoverView:
- * 1. Scrolling down toward profile details hides the Hero section first.
+ * 1. Scrolling down toward profile details hides the Hero section once and latches it hidden for the rest of the app session.
  * 2. Continuing to scroll down hides the Search bar so the feed gets full height.
  * 3. Scrolling back up immediately surfaces the Search bar first at the top.
- * 4. Returning near the very top while scrolling up restores the Hero section.
  * Uses a cooldown lock to avoid layout-reflow oscillation when the Hero collapses.
  */
 export function computeDiscoverScrollState(
@@ -52,17 +51,9 @@ export function computeDiscoverScrollState(
   let searchHidden = prev.searchHidden;
   let lastToggleAt = prev.lastToggleAt;
 
-  // 1. Hide Hero when scrolling down toward profile details
+  // 1. Hide Hero once when scrolling down toward profile details; keep hidden for session
   if (!heroHidden && scrollingDown && scrollY >= heroHideThreshold) {
     heroHidden = true;
-    lastToggleAt = opts.now;
-  } else if (
-    heroHidden &&
-    !inCooldown &&
-    scrollY <= topRestoreThreshold &&
-    (scrollingUp || prev.lastScrollY > topRestoreThreshold)
-  ) {
-    heroHidden = false;
     lastToggleAt = opts.now;
   }
 

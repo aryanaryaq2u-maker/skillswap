@@ -99,6 +99,7 @@ export function MobileNav({
                 type="button"
                 onClick={() => setNotifOpen((prev) => !prev)}
                 aria-label="Mobile notifications"
+                aria-expanded={notifOpen}
                 data-testid="mobile-notifications-btn"
                 className="theme-icon-btn relative flex h-11 w-11 items-center justify-center rounded-full border border-white/10 bg-[#121833] text-slate-200 hover:border-violet-400/50 hover:text-white transition-colors"
               >
@@ -109,54 +110,6 @@ export function MobileNav({
                   </span>
                 )}
               </button>
-
-              {notifOpen && (
-                <div className="absolute right-0 mt-1.5 w-72 rounded-2xl border border-white/10 bg-[#131A35] p-3 shadow-2xl z-50 space-y-2">
-                  <div className="flex items-center justify-between px-1">
-                    <p className="text-xs font-semibold text-white">Notifications</p>
-                    {notifications.some((n) => !n.read) && (
-                      <button
-                        type="button"
-                        onClick={onMarkAllNotificationsRead}
-                        className="text-[11px] font-medium text-violet-300"
-                      >
-                        Mark all read
-                      </button>
-                    )}
-                  </div>
-                  {notifications.length === 0 ? (
-                    <p className="px-1 py-2 text-xs text-slate-400">
-                      All caught up on exchanges and messages.
-                    </p>
-                  ) : (
-                    <div className="max-h-60 overflow-y-auto space-y-1.5">
-                      {notifications.slice(0, 8).map((n) => (
-                        <button
-                          key={n.id}
-                          type="button"
-                          onClick={() => {
-                            onMarkNotificationRead(n.id);
-                            setNotifOpen(false);
-                            if (n.type === 'message') navigate('messages');
-                            else if (n.type.startsWith('session_')) navigate('schedule');
-                            else navigate('trades');
-                          }}
-                          className={`w-full rounded-xl border p-2 text-left ${
-                            n.read
-                              ? 'border-white/[0.05] bg-white/[0.02] text-slate-400'
-                              : 'border-violet-500/30 bg-violet-600/15 text-slate-100'
-                          }`}
-                        >
-                          <p className="text-xs font-semibold text-white truncate">{n.title}</p>
-                          {n.body && (
-                            <p className="mt-0.5 text-[11px] text-slate-300 line-clamp-2">{n.body}</p>
-                          )}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
             </div>
 
             <ThemeToggleButton
@@ -168,6 +121,67 @@ export function MobileNav({
             />
           </div>
         </header>
+      )}
+
+      {/* Mobile Notifications Frosted Popover (rendered outside header so backdrop-filter blurs page content) */}
+      {!hideChromeForChat && notifOpen && (
+        <>
+          <div
+            className="md:hidden fixed inset-0 z-[35]"
+            aria-hidden="true"
+            onClick={() => setNotifOpen(false)}
+          />
+          <div
+            data-testid="mobile-notifications-popover"
+            role="dialog"
+            aria-label="Notifications"
+            className="md:hidden glass-popover fixed right-4 top-16 w-72 rounded-2xl border p-3.5 z-50 space-y-2.5"
+          >
+            <div className="flex items-center justify-between px-1">
+              <p className="text-xs font-semibold text-white">Notifications</p>
+              {notifications.some((n) => !n.read) && (
+                <button
+                  type="button"
+                  onClick={onMarkAllNotificationsRead}
+                  className="text-[11px] font-medium text-violet-300"
+                >
+                  Mark all read
+                </button>
+              )}
+            </div>
+            {notifications.length === 0 ? (
+              <p className="px-1 py-2 text-xs text-slate-400">
+                All caught up on exchanges and messages.
+              </p>
+            ) : (
+              <div className="max-h-60 overflow-y-auto space-y-1.5">
+                {notifications.slice(0, 8).map((n) => (
+                  <button
+                    key={n.id}
+                    type="button"
+                    onClick={() => {
+                      onMarkNotificationRead(n.id);
+                      setNotifOpen(false);
+                      if (n.type === 'message') navigate('messages');
+                      else if (n.type.startsWith('session_')) navigate('schedule');
+                      else navigate('trades');
+                    }}
+                    className={`w-full rounded-xl border p-2.5 text-left ${
+                      n.read
+                        ? 'border-white/[0.05] bg-white/[0.02] text-slate-400'
+                        : 'border-violet-500/30 bg-violet-600/15 text-slate-100'
+                    }`}
+                  >
+                    <p className="text-xs font-semibold text-white truncate">{n.title}</p>
+                    {n.body && (
+                      <p className="mt-0.5 text-[11px] text-slate-300 line-clamp-2">{n.body}</p>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </>
       )}
 
       {/* Social-Media-Style Fixed Bottom Navigation Bar (hidden when full-screen Chat is open) */}
@@ -266,13 +280,19 @@ export function MobileNav({
       {/* Mobile Bottom Sheet Menu for Profile & Secondary Tabs */}
       {moreOpen && (
         <div
-          className="md:hidden fixed inset-0 z-50 flex items-end bg-black/60 backdrop-blur-sm"
+          className="md:hidden fixed inset-0 z-50 flex items-end glass-backdrop"
           role="dialog"
           aria-modal="true"
           aria-label="Mobile menu"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setMoreOpen(false);
+          }}
         >
-          <div className="w-full rounded-t-3xl border-t border-white/10 bg-[#0F152D] px-5 pt-3 pb-8 space-y-4">
-            <div className="mx-auto h-1.5 w-10 rounded-full bg-white/20" />
+          <div
+            data-testid="mobile-profile-sheet"
+            className="glass-sheet w-full rounded-t-3xl border-t px-5 pt-3 pb-8 space-y-4"
+          >
+            <div className="mx-auto h-1.5 w-10 rounded-full bg-slate-400/40 dark:bg-white/25" />
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
                 <Avatar

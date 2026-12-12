@@ -50,14 +50,14 @@ export function HowItWorksModal({
 }: HowItWorksModalProps) {
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center glass-backdrop p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="How SkillSwap works and how to use it"
       data-testid="how-it-works-modal"
     >
-      <div className="w-full sm:max-w-xl max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-3xl border border-white/10 bg-[#121833] shadow-2xl overflow-hidden">
-        <div className="flex items-center justify-between border-b border-white/[0.08] bg-[#151D3D] px-5 py-4">
+      <div className="glass-sheet w-full sm:max-w-xl max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-3xl border overflow-hidden">
+        <div className="glass-sheet-bar flex items-center justify-between border-b border-white/[0.08] px-5 py-4">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-violet-600/20 text-violet-300">
               <HelpCircle className="h-5 w-5" />
@@ -87,7 +87,7 @@ export function HowItWorksModal({
             return (
               <div
                 key={step.title}
-                className="flex items-start gap-3.5 rounded-2xl border border-white/[0.07] bg-[#0D132B] p-3.5"
+                className="glass-inner-card flex items-start gap-3.5 rounded-2xl border p-3.5"
               >
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-violet-600/20 text-violet-300">
                   <Icon className="h-4 w-4" />
@@ -110,7 +110,7 @@ export function HowItWorksModal({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-white/[0.08] bg-[#0F152D] px-5 py-3.5">
+        <div className="glass-sheet-bar flex flex-wrap items-center justify-end gap-2.5 border-t border-white/[0.08] px-5 py-3.5">
           <button
             type="button"
             onClick={() => {
