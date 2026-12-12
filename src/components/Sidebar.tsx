@@ -7,7 +7,9 @@ import {
   LogOut,
   Map,
   MessageSquare,
+  Moon,
   Settings,
+  Sun,
   Trophy,
   UserCircle,
 } from 'lucide-react';
@@ -15,7 +17,7 @@ import type { AppView, SkillCategory, UserProfile } from '../types/skillswap';
 import type { PresenceStatusInfo } from '../utils/presence';
 import type { ResolvedTheme, ThemePreference } from '../utils/theme';
 import { Avatar } from './Avatar';
-import { ThemeToggleButton } from './ThemeToggleButton';
+import { BrandLogo } from './BrandLogo';
 
 interface SidebarProps {
   activeView: AppView;
@@ -65,30 +67,23 @@ export function Sidebar({
   const categories = Object.keys(categoryCounts) as SkillCategory[];
   const displayLabel = activeUser.displayName || activeUser.username || 'Member';
 
+  const isDark = resolvedTheme === 'dark';
+
   return (
-    <aside className="hidden md:flex w-[212px] lg:w-[240px] shrink-0 flex-col justify-between border-r border-white/[0.07] bg-[#0B1024] px-3.5 lg:px-4 py-5 select-none">
-      <div className="space-y-6">
-        {/* Brand + Theme */}
-        <div className="flex items-center justify-between gap-2">
+    <aside className="hidden md:flex md:sticky md:top-0 md:h-screen w-[212px] lg:w-[240px] shrink-0 flex-col justify-between border-r border-white/[0.07] bg-[#0B1024] px-3.5 lg:px-4 py-4 overflow-y-auto select-none">
+      <div className="space-y-4">
+        {/* Brand */}
+        <div className="flex items-center">
           <button
             type="button"
             onClick={() => onSelectView('discover')}
             className="flex min-w-0 items-center gap-3 px-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 rounded-xl"
           >
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-600 to-indigo-600 shadow-sm shadow-violet-900/40">
-              <ArrowLeftRight className="h-4.5 w-4.5 text-white" />
-            </div>
+            <BrandLogo size="sm" />
             <span className="font-display text-lg font-bold tracking-tight text-white truncate">
               SkillSwap
             </span>
           </button>
-          <ThemeToggleButton
-            resolvedTheme={resolvedTheme}
-            themePreference={themePreference}
-            onToggle={onToggleTheme}
-            size="sm"
-            testId="sidebar-theme-toggle-btn"
-          />
         </div>
 
         {/* Primary Navigation */}
@@ -108,7 +103,7 @@ export function Sidebar({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectView(item.id)}
-                className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap ${
+                className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
                   isActive
                     ? 'bg-violet-600/20 text-white ring-1 ring-violet-500/35'
                     : 'text-slate-400 hover:bg-white/[0.04] hover:text-slate-100'
@@ -134,8 +129,8 @@ export function Sidebar({
 
         {/* Categories */}
         <div className="pt-2 border-t border-white/[0.06]">
-          <p className="px-3 pb-2 text-xs font-medium text-slate-500">Categories</p>
-          <div className="space-y-0.5 max-h-[165px] overflow-y-auto pr-1">
+          <p className="px-3 pb-1.5 text-xs font-medium text-slate-500">Categories</p>
+          <div className="space-y-0.5 max-h-[116px] overflow-y-auto pr-1">
             {categories.map((cat) => {
               const active = activeView === 'discover' && selectedCategory === cat;
               return (
@@ -161,23 +156,56 @@ export function Sidebar({
         </div>
       </div>
 
-      {/* Bottom How It Works & Current Account Card */}
-      <div className="space-y-3 pt-4 border-t border-white/[0.06]">
+      {/* Bottom Appearance, How It Works & Current Account Card */}
+      <div className="space-y-2.5 pt-4 border-t border-white/[0.06]">
+        <div
+          className="grid grid-cols-2 gap-1 rounded-xl border border-white/[0.07] bg-[#090D1E] p-1"
+          role="group"
+          aria-label={`Appearance theme (${themePreference})`}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              if (isDark) onToggleTheme();
+            }}
+            aria-pressed={!isDark}
+            data-testid="sidebar-theme-light-btn"
+            className={`flex min-h-[32px] items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition-all ${
+              !isDark
+                ? 'bg-violet-600 text-white shadow-xs'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <Sun className="h-3.5 w-3.5" />
+            <span>Light</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (!isDark) onToggleTheme();
+            }}
+            aria-pressed={isDark}
+            data-testid="sidebar-theme-dark-btn"
+            className={`flex min-h-[32px] items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition-all ${
+              isDark
+                ? 'bg-violet-600 text-white shadow-xs'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <Moon className="h-3.5 w-3.5" />
+            <span>Dark</span>
+          </button>
+        </div>
+
         <button
           type="button"
           onClick={onOpenHowItWorks}
           data-testid="sidebar-how-it-works-btn"
-          className="flex w-full items-center gap-2.5 rounded-xl border border-violet-500/25 bg-violet-600/15 px-3 py-2.5 text-xs font-semibold text-violet-200 hover:bg-violet-600/25 transition-colors"
+          className="flex w-full items-center gap-2.5 rounded-xl border border-violet-500/25 bg-violet-600/15 px-3 py-2 text-xs font-semibold text-violet-200 hover:bg-violet-600/25 transition-colors"
         >
           <HelpCircle className="h-4 w-4 shrink-0 text-violet-300" />
           <span>How SkillSwap Works</span>
         </button>
-
-        <div className="rounded-2xl bg-gradient-to-br from-violet-600/18 to-indigo-700/15 p-3.5 border border-violet-500/20">
-          <p className="text-xs font-medium text-slate-200 leading-relaxed">
-            Share what you know. Learn what inspires you.
-          </p>
-        </div>
 
         <div className="flex items-center gap-2 rounded-xl bg-[#111734] p-2.5 border border-white/[0.06]">
           <button

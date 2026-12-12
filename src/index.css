@@ -8,6 +8,12 @@
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
   }
 
+  html,
+  body {
+    overscroll-behavior-y: none;
+    overscroll-behavior: none;
+  }
+
   html {
     font-family: var(--font-sans);
     background-color: #090D1E;
@@ -132,6 +138,7 @@ html.light .bg-\[\#0E142C\] {
 html.light .bg-\[\#10162F\],
 html.light .bg-\[\#121833\],
 html.light .bg-\[\#121833\]\/90,
+html.light .bg-\[\#121833\]\/95,
 html.light .bg-\[\#111734\],
 html.light .bg-\[\#111734\]\/95,
 html.light .bg-\[\#131A35\],

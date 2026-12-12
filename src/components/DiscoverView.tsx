@@ -23,9 +23,7 @@ import {
 } from '../utils/discoverScroll';
 import { computeMatchScore, filterProfiles } from '../utils/matching';
 import type { PresenceStatusInfo } from '../utils/presence';
-import type { ResolvedTheme, ThemePreference } from '../utils/theme';
 import { Avatar } from './Avatar';
-import { ThemeToggleButton } from './ThemeToggleButton';
 
 interface DiscoverViewProps {
   activeUser: UserProfile;
@@ -47,9 +45,6 @@ interface DiscoverViewProps {
   onOpenTrades: () => void;
   onOpenMessages: () => void;
   onOpenSchedule: () => void;
-  resolvedTheme: ResolvedTheme;
-  themePreference: ThemePreference;
-  onToggleTheme: () => void;
 }
 
 export function DiscoverView({
@@ -72,9 +67,6 @@ export function DiscoverView({
   onOpenTrades,
   onOpenMessages,
   onOpenSchedule,
-  resolvedTheme,
-  themePreference,
-  onToggleTheme,
 }: DiscoverViewProps) {
   const myPresence = getPresence(activeUser.id, activeUser.lastSeenAt);
   const [searchQuery, setSearchQuery] = useState('');
@@ -172,22 +164,14 @@ export function DiscoverView({
     strongMatchesOnly;
 
   return (
-    <div className="relative space-y-6">
-      {/* Subtle Hero Ambient Radial Glow (matching Blueprint §3) */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-10 left-1/4 h-72 w-2/3 rounded-full bg-violet-700/15 blur-3xl"
-      />
-
+    <div className="relative space-y-5">
       {/* Scroll-Aware Sticky Search & Action Header Bar */}
       <div
         data-testid="discover-search-bar"
-        className={`sticky top-14 md:top-2 z-20 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between rounded-2xl border transition-all duration-200 ${
+        className={`sticky top-16 md:top-3 z-20 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between transition-all duration-200 ${
           scrollUi.searchHidden
-            ? '-translate-y-full opacity-0 pointer-events-none border-transparent bg-transparent'
-            : scrollUi.isScrolled
-            ? 'translate-y-0 opacity-100 border-white/10 bg-[#0B1024]/95 px-3 py-2.5 shadow-xl backdrop-blur-md'
-            : 'translate-y-0 opacity-100 border-transparent bg-transparent'
+            ? '-translate-y-full opacity-0 pointer-events-none'
+            : 'translate-y-0 opacity-100'
         }`}
       >
         <div className="relative flex-1 max-w-md">
@@ -198,7 +182,11 @@ export function DiscoverView({
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search skills, partners, or languages..."
             aria-label="Search skills, partners, or languages"
-            className="w-full min-h-[44px] rounded-full border border-white/10 bg-[#121833]/90 pl-10 pr-9 text-sm text-white placeholder:text-slate-400 focus:border-violet-500 focus:outline-none focus:ring-2 focus:ring-violet-500/25"
+            className={`w-full min-h-[44px] rounded-full border pl-10 pr-9 text-sm text-white placeholder:text-slate-400 focus:border-violet-500 focus:outline-none focus:ring-2 focus:ring-violet-500/25 transition-shadow ${
+              scrollUi.isScrolled
+                ? 'border-white/15 bg-[#121833]/95 shadow-lg backdrop-blur-md'
+                : 'border-white/10 bg-[#121833]/90'
+            }`}
           />
           {searchQuery && (
             <button
@@ -296,14 +284,6 @@ export function DiscoverView({
               </div>
             )}
           </div>
-
-          <ThemeToggleButton
-            resolvedTheme={resolvedTheme}
-            themePreference={themePreference}
-            onToggle={onToggleTheme}
-            size="sm"
-            testId="desktop-theme-toggle-btn"
-          />
 
           <button
             type="button"

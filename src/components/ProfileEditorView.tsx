@@ -2,6 +2,7 @@ import {
   Camera,
   Check,
   Clock,
+  Crop,
   Download,
   HelpCircle,
   Moon,
@@ -43,6 +44,7 @@ import {
   removeLanguageEntry,
 } from '../utils/profileFields';
 import { Avatar } from './Avatar';
+import { ImageCropModal } from './ImageCropModal';
 
 interface ProfileEditorViewProps {
   activeUser: UserProfile;
@@ -101,6 +103,7 @@ export function ProfileEditorView({
   const [languageError, setLanguageError] = useState<string | null>(null);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [photoUrlDraft, setPhotoUrlDraft] = useState(activeUser.photoURL || '');
+  const [cropSource, setCropSource] = useState<string | null>(null);
   const [aiBioLoading, setAiBioLoading] = useState(false);
   const [aiBioError, setAiBioError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -134,40 +137,21 @@ export function ProfileEditorView({
     }
 
     try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
+      const rawDataUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onerror = () => reject(new Error('Could not read image'));
         reader.onload = () => {
-          const img = new Image();
-          img.onerror = () => reject(new Error('Unsupported image format'));
-          img.onload = () => {
-            const maxDim = 256;
-            const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
-            const width = Math.max(1, Math.round((img.width || maxDim) * scale));
-            const height = Math.max(1, Math.round((img.height || maxDim) * scale));
-            const canvas = document.createElement('canvas');
-            canvas.width = width;
-            canvas.height = height;
-            const ctx = canvas.getContext('2d');
-            if (!ctx) {
-              reject(new Error('Canvas unavailable'));
-              return;
-            }
-            ctx.drawImage(img, 0, 0, width, height);
-            resolve(canvas.toDataURL('image/jpeg', 0.82));
-          };
-          img.src = String(reader.result);
+          const result = String(reader.result || '');
+          if (!result.startsWith('data:image/')) {
+            reject(new Error('Unsupported image format'));
+            return;
+          }
+          resolve(result);
         };
         reader.readAsDataURL(file);
       });
 
-      const safe = sanitizePhotoUrl(dataUrl);
-      if (!safe) {
-        setPhotoError('Compressed photo exceeded limit. Please try another image.');
-        return;
-      }
-      setForm((prev) => ({ ...prev, photoURL: safe }));
-      setPhotoUrlDraft('');
+      setCropSource(rawDataUrl);
     } catch {
       setPhotoError('Could not process that image. Please try a JPG or PNG file.');
     }
@@ -428,6 +412,18 @@ export function ProfileEditorView({
                 <Upload className="h-3.5 w-3.5" />
                 <span>Upload Photo</span>
               </button>
+
+              {form.photoURL && form.photoURL.startsWith('data:image/') && (
+                <button
+                  type="button"
+                  onClick={() => setCropSource(form.photoURL)}
+                  data-testid="reopen-crop-btn"
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.04] px-3 text-xs font-medium text-slate-200 hover:border-violet-400/50 hover:text-white transition-colors"
+                >
+                  <Crop className="h-3.5 w-3.5" />
+                  <span>Crop</span>
+                </button>
+              )}
 
               {form.photoURL && (
                 <button
@@ -1068,6 +1064,19 @@ export function ProfileEditorView({
           Save Profile Changes
         </button>
       </div>
+
+      {cropSource && (
+        <ImageCropModal
+          imageSrc={cropSource}
+          onCancel={() => setCropSource(null)}
+          onApply={(croppedDataUrl) => {
+            setForm((prev) => ({ ...prev, photoURL: croppedDataUrl }));
+            setPhotoUrlDraft('');
+            setPhotoError(null);
+            setCropSource(null);
+          }}
+        />
+      )}
     </form>
   );
 }

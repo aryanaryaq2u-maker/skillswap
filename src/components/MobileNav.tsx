@@ -20,6 +20,7 @@ import type { ActivityNotification, AppView, UserProfile } from '../types/skills
 import type { PresenceStatusInfo } from '../utils/presence';
 import type { ResolvedTheme, ThemePreference } from '../utils/theme';
 import { Avatar } from './Avatar';
+import { BrandLogo } from './BrandLogo';
 import { ThemeToggleButton } from './ThemeToggleButton';
 
 interface MobileNavProps {
@@ -81,16 +82,14 @@ export function MobileNav({
       {!hideChromeForChat && (
         <header
           data-testid="mobile-glass-header"
-          className="md:hidden mobile-glass-header sticky top-0 z-30 flex h-14 items-center justify-between border-b px-4 backdrop-blur-xl"
+          className="md:hidden mobile-glass-header fixed top-0 left-0 right-0 z-40 flex h-14 items-center justify-between border-b px-4 backdrop-blur-xl"
         >
           <button
             type="button"
             onClick={() => navigate('discover')}
-            className="flex items-center gap-2 min-h-[44px]"
+            className="flex items-center gap-2.5 min-h-[44px]"
           >
-            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-violet-600 to-indigo-600">
-              <ArrowLeftRight className="h-3.5 w-3.5 text-white" />
-            </div>
+            <BrandLogo size="xs" />
             <span className="font-display text-sm font-bold text-white">SkillSwap</span>
           </button>
 

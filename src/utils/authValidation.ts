@@ -1,3 +1,12 @@
+export const SECURITY_QUESTIONS = [
+  'What was the name of your first pet?',
+  'What city were you born in?',
+  'What was the name of your first school?',
+  "What is your favorite childhood teacher's name?",
+  'What is your favorite movie or book?',
+  "What is your mother's maiden name?",
+] as const;
+
 export interface UsernameValidationResult {
   valid: boolean;
   normalized: string;
@@ -13,6 +22,10 @@ export interface PasswordValidationResult {
 
 export function normalizeUsername(raw: string): string {
   return raw.trim().toLowerCase();
+}
+
+export function normalizeSecurityAnswer(raw: string): string {
+  return raw.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
 export function validateUsername(raw: string): UsernameValidationResult {
@@ -52,10 +65,39 @@ export function evaluatePasswordStrength(password: string): {
   return { strength: 'weak', score };
 }
 
+export function validateSecurityAnswer(answer: string): {
+  valid: boolean;
+  normalized: string;
+  error?: string;
+} {
+  const normalized = normalizeSecurityAnswer(answer);
+  if (!normalized) {
+    return { valid: false, normalized, error: 'Security answer is required.' };
+  }
+  if (normalized.length < 2) {
+    return {
+      valid: false,
+      normalized,
+      error: 'Security answer must be at least 2 characters.',
+    };
+  }
+  if (normalized.length > 100) {
+    return {
+      valid: false,
+      normalized,
+      error: 'Security answer cannot exceed 100 characters.',
+    };
+  }
+  return { valid: true, normalized };
+}
+
 export function validateSignupInputs(params: {
   username: string;
   password: string;
   confirmPassword: string;
+  securityQuestion?: string;
+  securityAnswer?: string;
+  requireSecurityQuestion?: boolean;
 }): { valid: boolean; error?: string; normalizedUsername: string } {
   const u = validateUsername(params.username);
   if (!u.valid) {
@@ -86,5 +128,74 @@ export function validateSignupInputs(params: {
     };
   }
 
+  if (params.requireSecurityQuestion) {
+    if (!params.securityQuestion?.trim()) {
+      return {
+        valid: false,
+        error: 'Please choose a security question.',
+        normalizedUsername: u.normalized,
+      };
+    }
+    const ans = validateSecurityAnswer(params.securityAnswer ?? '');
+    if (!ans.valid) {
+      return {
+        valid: false,
+        error: ans.error,
+        normalizedUsername: u.normalized,
+      };
+    }
+  }
+
   return { valid: true, normalizedUsername: u.normalized };
+}
+
+export function validatePasswordResetInputs(params: {
+  username: string;
+  securityAnswer: string;
+  newPassword: string;
+  confirmPassword: string;
+}): { valid: boolean; error?: string; normalizedUsername: string; normalizedAnswer: string } {
+  const u = validateUsername(params.username);
+  if (!u.valid) {
+    return {
+      valid: false,
+      error: u.error,
+      normalizedUsername: u.normalized,
+      normalizedAnswer: '',
+    };
+  }
+
+  const ans = validateSecurityAnswer(params.securityAnswer);
+  if (!ans.valid) {
+    return {
+      valid: false,
+      error: ans.error,
+      normalizedUsername: u.normalized,
+      normalizedAnswer: ans.normalized,
+    };
+  }
+
+  if (params.newPassword.length < 6 || params.newPassword.length > 128) {
+    return {
+      valid: false,
+      error: 'New password must be between 6 and 128 characters.',
+      normalizedUsername: u.normalized,
+      normalizedAnswer: ans.normalized,
+    };
+  }
+
+  if (params.newPassword !== params.confirmPassword) {
+    return {
+      valid: false,
+      error: 'New password and confirm password do not match.',
+      normalizedUsername: u.normalized,
+      normalizedAnswer: ans.normalized,
+    };
+  }
+
+  return {
+    valid: true,
+    normalizedUsername: u.normalized,
+    normalizedAnswer: ans.normalized,
+  };
 }

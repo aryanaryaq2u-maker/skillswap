@@ -44,9 +44,14 @@ create table if not exists public.app_accounts (
   id uuid primary key default gen_random_uuid(),
   username text not null unique,
   password_hash text not null,
+  security_question text,
+  security_answer_hash text,
   profile_id uuid not null unique references public.profiles(id) on delete cascade,
   created_at timestamptz not null default now()
 );
+
+alter table public.app_accounts add column if not exists security_question text;
+alter table public.app_accounts add column if not exists security_answer_hash text;
 
 create table if not exists public.app_sessions (
   token_hash text primary key,
@@ -293,11 +298,36 @@ as $$
   select true;
 $$;
 
--- Register with Username + Password (zero email rate limit)
+-- Live Username Availability Check
+create or replace function public.skillswap_check_username_available(p_username text)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_username text := lower(trim(coalesce(p_username, '')));
+begin
+  if v_username !~ '^[a-z0-9_.-]{3,24}$' then
+    return false;
+  end if;
+  return not exists (
+    select 1 from public.app_accounts where username = v_username
+  ) and not exists (
+    select 1 from public.profiles where lower(username) = v_username
+  );
+end;
+$$;
+
+-- Register with Username + Password + Security Question (zero email rate limit)
+drop function if exists public.skillswap_register_user(text, text, text);
 create or replace function public.skillswap_register_user(
   p_username text,
   p_password text,
-  p_display_name text default null
+  p_display_name text default null,
+  p_security_question text default null,
+  p_security_answer text default null
 )
 returns jsonb
 language plpgsql
@@ -307,6 +337,9 @@ as $$
 declare
   v_username text := lower(trim(coalesce(p_username, '')));
   v_display text := trim(coalesce(p_display_name, ''));
+  v_question text := nullif(trim(coalesce(p_security_question, '')), '');
+  v_answer text := lower(regexp_replace(trim(coalesce(p_security_answer, '')), '\s+', ' ', 'g'));
+  v_answer_hash text := null;
   v_profile public.profiles;
   v_token text;
   v_token_hash text;
@@ -323,13 +356,16 @@ begin
   if v_display = '' then
     v_display := v_username;
   end if;
+  if v_question is not null and length(v_answer) >= 2 then
+    v_answer_hash := crypt(v_answer, gen_salt('bf', 10));
+  end if;
 
   insert into public.profiles (username, display_name, profile_complete)
   values (v_username, v_display, 25)
   returning * into v_profile;
 
-  insert into public.app_accounts (username, password_hash, profile_id)
-  values (v_username, crypt(p_password, gen_salt('bf', 10)), v_profile.id);
+  insert into public.app_accounts (username, password_hash, security_question, security_answer_hash, profile_id)
+  values (v_username, crypt(p_password, gen_salt('bf', 10)), v_question, v_answer_hash, v_profile.id);
 
   v_token := encode(gen_random_bytes(32), 'hex');
   v_token_hash := encode(digest(v_token, 'sha256'), 'hex');
@@ -340,6 +376,86 @@ begin
     'session_token', v_token,
     'profile', to_jsonb(v_profile)
   );
+end;
+$$;
+
+-- Fetch Security Question for Forgot Password Flow
+create or replace function public.skillswap_get_security_question(p_username text)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_username text := lower(trim(coalesce(p_username, '')));
+  v_acc public.app_accounts;
+begin
+  select * into v_acc
+  from public.app_accounts
+  where username = v_username
+  limit 1;
+
+  if not found then
+    return jsonb_build_object(
+      'found', false,
+      'hasSecurityQuestion', false,
+      'securityQuestion', null
+    );
+  end if;
+
+  return jsonb_build_object(
+    'found', true,
+    'hasSecurityQuestion', (v_acc.security_question is not null and v_acc.security_answer_hash is not null),
+    'securityQuestion', v_acc.security_question
+  );
+end;
+$$;
+
+-- Reset Password by Verifying Security Answer
+create or replace function public.skillswap_reset_password_with_security(
+  p_username text,
+  p_security_answer text,
+  p_new_password text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_username text := lower(trim(coalesce(p_username, '')));
+  v_answer text := lower(regexp_replace(trim(coalesce(p_security_answer, '')), '\s+', ' ', 'g'));
+  v_acc public.app_accounts;
+begin
+  if length(coalesce(p_new_password, '')) < 6 or length(coalesce(p_new_password, '')) > 128 then
+    raise exception 'New password must be between 6 and 128 characters.';
+  end if;
+
+  select * into v_acc
+  from public.app_accounts
+  where username = v_username
+  limit 1;
+
+  if not found then
+    raise exception 'Account not found.';
+  end if;
+
+  if v_acc.security_question is null or v_acc.security_answer_hash is null then
+    raise exception 'This account does not have a security question configured.';
+  end if;
+
+  if v_answer = '' or v_acc.security_answer_hash <> crypt(v_answer, v_acc.security_answer_hash) then
+    raise exception 'Incorrect security answer. Please try again.';
+  end if;
+
+  update public.app_accounts
+  set password_hash = crypt(p_new_password, gen_salt('bf', 10))
+  where id = v_acc.id;
+
+  delete from public.app_sessions where profile_id = v_acc.profile_id;
+
+  return jsonb_build_object('ok', true);
 end;
 $$;
 

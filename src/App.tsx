@@ -78,11 +78,20 @@ export default function App() {
     selectThemePreference(nextPref);
   };
 
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }, [store.isAuthenticated]);
+
   const navigateToView = (view: AppView) => {
     if (view !== 'messages') {
       setLastNonMessageView(view);
     }
     setActiveView(view);
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
   };
 
   const activeUserPresence = store.getPresence(
@@ -270,10 +279,12 @@ export default function App() {
         onLogout={store.logout}
       />
 
-      {/* Main Content Area (padded bottom on mobile for fixed bottom nav) */}
+      {/* Main Content Area (padded top/bottom on mobile for fixed header & bottom nav) */}
       <main
-        className={`flex-1 min-w-0 px-4 py-5 sm:px-6 lg:px-8 overflow-x-clip ${
-          activeView === 'messages' ? 'pb-0 md:pb-8' : 'pb-24 md:pb-8'
+        className={`flex-1 min-w-0 px-4 sm:px-6 lg:px-8 overflow-x-clip ${
+          activeView === 'messages'
+            ? 'pt-0 pb-0 md:py-5 md:pb-8'
+            : 'pt-20 pb-24 md:py-5 md:pb-8'
         }`}
       >
         <div className="mx-auto max-w-[1220px]">
@@ -298,9 +309,6 @@ export default function App() {
               onOpenTrades={() => navigateToView('trades')}
               onOpenMessages={() => navigateToView('messages')}
               onOpenSchedule={() => navigateToView('schedule')}
-              resolvedTheme={resolvedTheme}
-              themePreference={themePreference}
-              onToggleTheme={toggleTheme}
             />
           )}
 

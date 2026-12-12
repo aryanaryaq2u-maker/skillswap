@@ -320,6 +320,8 @@ async function directSupabaseSignup(input: {
   password: string;
   confirmPassword: string;
   displayName?: string;
+  securityQuestion?: string;
+  securityAnswer?: string;
 }): Promise<AuthResponsePayload> {
   const client = getDirectSupabaseClient();
   if (!client) {
@@ -337,11 +339,27 @@ async function directSupabaseSignup(input: {
     };
   }
 
-  const { data, error } = await client.rpc('skillswap_register_user', {
+  let { data, error } = await client.rpc('skillswap_register_user', {
     p_username: input.username,
     p_password: input.password,
     p_display_name: input.displayName?.trim() || null,
+    p_security_question: input.securityQuestion?.trim() || null,
+    p_security_answer: input.securityAnswer?.trim() || null,
   });
+
+  if (
+    error &&
+    (error.code === 'PGRST202' ||
+      error.message?.toLowerCase().includes('could not find the function'))
+  ) {
+    const legacy = await client.rpc('skillswap_register_user', {
+      p_username: input.username,
+      p_password: input.password,
+      p_display_name: input.displayName?.trim() || null,
+    });
+    data = legacy.data;
+    error = legacy.error;
+  }
 
   if (error || !data) {
     return {
@@ -421,11 +439,210 @@ async function directSupabaseLogin(input: {
   };
 }
 
+export async function apiCheckUsernameAvailable(
+  username: string,
+  signal?: AbortSignal
+): Promise<{ available: boolean; username: string; error?: string }> {
+  const clean = username.trim().toLowerCase();
+  const checkDirect = async () => {
+    const client = getDirectSupabaseClient();
+    if (!client) return { available: true, username: clean };
+    const { data, error } = await client.rpc('skillswap_check_username_available', {
+      p_username: clean,
+    });
+    if (!error && typeof data === 'boolean') {
+      return { available: data, username: clean };
+    }
+    const { data: rows } = await client
+      .from('profiles')
+      .select('id')
+      .ilike('username', clean)
+      .limit(1);
+    return { available: !rows || rows.length === 0, username: clean };
+  };
+
+  if (apiEndpointUnavailable && getDirectSupabaseClient()) {
+    return checkDirect();
+  }
+
+  try {
+    const resp = await fetch(`/api/auth/check-username?username=${encodeURIComponent(clean)}`, {
+      signal,
+    });
+    if (resp.status === 404 || resp.status >= 502) {
+      apiEndpointUnavailable = true;
+      return checkDirect();
+    }
+    const contentType = resp.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      apiEndpointUnavailable = true;
+      return checkDirect();
+    }
+    const json = (await resp.json().catch(() => ({}))) as {
+      available?: boolean;
+      username?: string;
+      error?: string;
+    };
+    return {
+      available: Boolean(json.available),
+      username: json.username ?? clean,
+      error: json.error,
+    };
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err;
+    }
+    apiEndpointUnavailable = true;
+    return checkDirect();
+  }
+}
+
+export async function apiGetSecurityQuestion(username: string): Promise<{
+  found: boolean;
+  hasSecurityQuestion: boolean;
+  securityQuestion: string | null;
+  error?: string;
+}> {
+  const clean = username.trim().toLowerCase();
+  const direct = async () => {
+    const client = getDirectSupabaseClient();
+    if (!client) {
+      return {
+        found: false,
+        hasSecurityQuestion: false,
+        securityQuestion: null,
+        error: 'Authentication service unavailable.',
+      };
+    }
+    const { data, error } = await client.rpc('skillswap_get_security_question', {
+      p_username: clean,
+    });
+    if (error) {
+      return {
+        found: false,
+        hasSecurityQuestion: false,
+        securityQuestion: null,
+        error: error.message,
+      };
+    }
+    const obj = (data ?? {}) as {
+      found?: boolean;
+      hasSecurityQuestion?: boolean;
+      securityQuestion?: string | null;
+    };
+    return {
+      found: Boolean(obj.found),
+      hasSecurityQuestion: Boolean(obj.hasSecurityQuestion),
+      securityQuestion: obj.securityQuestion ?? null,
+    };
+  };
+
+  if (apiEndpointUnavailable && getDirectSupabaseClient()) {
+    return direct();
+  }
+
+  try {
+    const resp = await fetch(`/api/auth/security-question?username=${encodeURIComponent(clean)}`);
+    if (resp.status === 404 || resp.status >= 502) {
+      apiEndpointUnavailable = true;
+      return direct();
+    }
+    const contentType = resp.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      apiEndpointUnavailable = true;
+      return direct();
+    }
+    const json = (await resp.json().catch(() => ({}))) as {
+      found?: boolean;
+      hasSecurityQuestion?: boolean;
+      securityQuestion?: string | null;
+      error?: string;
+    };
+    if (!resp.ok) {
+      return {
+        found: false,
+        hasSecurityQuestion: false,
+        securityQuestion: null,
+        error: json.error || 'Could not look up account.',
+      };
+    }
+    return {
+      found: Boolean(json.found),
+      hasSecurityQuestion: Boolean(json.hasSecurityQuestion),
+      securityQuestion: json.securityQuestion ?? null,
+    };
+  } catch {
+    apiEndpointUnavailable = true;
+    return direct();
+  }
+}
+
+export async function apiResetPasswordWithSecurity(input: {
+  username: string;
+  securityAnswer: string;
+  newPassword: string;
+  confirmPassword: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const direct = async () => {
+    const client = getDirectSupabaseClient();
+    if (!client) {
+      return { ok: false, error: 'Authentication service unavailable.' };
+    }
+    if (input.newPassword !== input.confirmPassword) {
+      return { ok: false, error: 'New password and confirm password do not match.' };
+    }
+    const { error } = await client.rpc('skillswap_reset_password_with_security', {
+      p_username: input.username.trim().toLowerCase(),
+      p_security_answer: input.securityAnswer.trim().toLowerCase().replace(/\s+/g, ' '),
+      p_new_password: input.newPassword,
+    });
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+    return { ok: true };
+  };
+
+  if (apiEndpointUnavailable && getDirectSupabaseClient()) {
+    return direct();
+  }
+
+  try {
+    const resp = await fetch('/api/auth/reset-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    if (resp.status === 404 || resp.status >= 502) {
+      const json404 = (await resp.json().catch(() => null)) as { error?: string } | null;
+      if (json404?.error === 'Account not found.') {
+        return { ok: false, error: json404.error };
+      }
+      apiEndpointUnavailable = true;
+      return direct();
+    }
+    const contentType = resp.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      apiEndpointUnavailable = true;
+      return direct();
+    }
+    const json = (await resp.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    if (!resp.ok || !json.ok) {
+      return { ok: false, error: json.error || 'Could not reset password.' };
+    }
+    return { ok: true };
+  } catch {
+    apiEndpointUnavailable = true;
+    return direct();
+  }
+}
+
 export async function apiSignupWithUsername(input: {
   username: string;
   password: string;
   confirmPassword: string;
   displayName?: string;
+  securityQuestion?: string;
+  securityAnswer?: string;
 }): Promise<AuthResponsePayload> {
   if (apiEndpointUnavailable && getDirectSupabaseClient()) {
     return directSupabaseSignup(input);

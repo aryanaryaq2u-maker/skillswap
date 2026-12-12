@@ -534,6 +534,8 @@ export function useSkillSwapState() {
       password: string;
       confirmPassword: string;
       displayName?: string;
+      securityQuestion?: string;
+      securityAnswer?: string;
     }): Promise<{ error?: string }> => {
       const res = await apiSignupWithUsername(input);
       if (res.error) return { error: res.error };

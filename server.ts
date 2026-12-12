@@ -32,6 +32,8 @@ interface LocalAccountRecord {
   id: string;
   username: string;
   passwordHash: string;
+  securityQuestion?: string;
+  securityAnswerHash?: string;
   profile: Record<string, unknown>;
 }
 
@@ -613,6 +615,13 @@ function validateUsernameServer(raw: unknown): {
   return { valid: true, normalized };
 }
 
+function normalizeSecurityAnswerServer(raw: unknown): string {
+  return String(raw ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+}
+
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
@@ -631,6 +640,174 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   // Username + Password Authentication Routes (Zero email required / zero limit)
   // ---------------------------------------------------------------------------
+  app.get('/api/auth/check-username', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const uCheck = validateUsernameServer(req.query.username);
+    if (!uCheck.valid) {
+      res.status(400).json({ available: false, username: uCheck.normalized, error: uCheck.error });
+      return;
+    }
+
+    const sb = getSupabaseServerConfig();
+    if (sb.configured) {
+      const rpc = await callSupabaseRpc<boolean>('skillswap_check_username_available', {
+        p_username: uCheck.normalized,
+      });
+      if (!rpc.error && typeof rpc.data === 'boolean') {
+        res.json({ available: rpc.data, username: uCheck.normalized });
+        return;
+      }
+      // Fallback: check profiles table directly if updated RPC hasn't been executed yet
+      try {
+        const probe = await fetch(
+          `${sb.url}/rest/v1/profiles?username=ilike.${encodeURIComponent(uCheck.normalized)}&select=id&limit=1`,
+          {
+            headers: {
+              apikey: sb.key,
+              Authorization: `Bearer ${sb.key}`,
+            },
+          }
+        );
+        if (probe.ok) {
+          const rows = (await probe.json().catch(() => [])) as Array<{ id: string }>;
+          res.json({ available: rows.length === 0, username: uCheck.normalized });
+          return;
+        }
+      } catch {
+        // Fall through to local store check
+      }
+    }
+
+    const available = !localStore.accountsByUsername.has(uCheck.normalized);
+    res.json({ available, username: uCheck.normalized });
+  });
+
+  app.get('/api/auth/security-question', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const ip = req.ip || 'unknown';
+    if (!checkRateLimit(ip)) {
+      res.status(429).json({ error: 'Too many attempts. Please wait a minute and try again.' });
+      return;
+    }
+
+    const uCheck = validateUsernameServer(req.query.username);
+    if (!uCheck.valid) {
+      res.status(400).json({ error: uCheck.error });
+      return;
+    }
+
+    const sbStatus = await probeSupabaseStatus();
+    if (sbStatus.configured && sbStatus.authSchemaReady) {
+      const rpc = await callSupabaseRpc<{
+        found?: boolean;
+        hasSecurityQuestion?: boolean;
+        securityQuestion?: string | null;
+      }>('skillswap_get_security_question', {
+        p_username: uCheck.normalized,
+      });
+
+      if (!rpc.error && rpc.data) {
+        res.json({
+          found: Boolean(rpc.data.found),
+          hasSecurityQuestion: Boolean(rpc.data.hasSecurityQuestion),
+          securityQuestion: rpc.data.securityQuestion ?? null,
+        });
+        return;
+      }
+      if (rpc.notFound) {
+        res.status(503).json({
+          error: 'Password reset RPC is not installed in Supabase yet. Please run the updated supabase/schema.sql script.',
+        });
+        return;
+      }
+      res.status(400).json({ error: rpc.error || 'Could not look up security question.' });
+      return;
+    }
+
+    const record = localStore.accountsByUsername.get(uCheck.normalized);
+    if (!record) {
+      res.json({ found: false, hasSecurityQuestion: false, securityQuestion: null });
+      return;
+    }
+    res.json({
+      found: true,
+      hasSecurityQuestion: Boolean(record.securityQuestion && record.securityAnswerHash),
+      securityQuestion: record.securityQuestion ?? null,
+    });
+  });
+
+  app.post('/api/auth/reset-password', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const ip = req.ip || 'unknown';
+    if (!checkRateLimit(ip)) {
+      res.status(429).json({ error: 'Too many reset attempts. Please wait a minute.' });
+      return;
+    }
+
+    const { username, securityAnswer, newPassword, confirmPassword } = req.body ?? {};
+    const uCheck = validateUsernameServer(username);
+    if (!uCheck.valid) {
+      res.status(400).json({ error: uCheck.error });
+      return;
+    }
+
+    const normAnswer = normalizeSecurityAnswerServer(securityAnswer);
+    if (normAnswer.length < 2) {
+      res.status(400).json({ error: 'Please enter your security question answer.' });
+      return;
+    }
+
+    const pass1 = String(newPassword ?? '');
+    const pass2 = String(confirmPassword ?? '');
+    if (pass1.length < 6 || pass1.length > 128) {
+      res.status(400).json({ error: 'New password must be between 6 and 128 characters.' });
+      return;
+    }
+    if (pass1 !== pass2) {
+      res.status(400).json({ error: 'New password and confirm password do not match.' });
+      return;
+    }
+
+    const sbStatus = await probeSupabaseStatus();
+    if (sbStatus.configured && sbStatus.authSchemaReady) {
+      const rpc = await callSupabaseRpc<{ ok?: boolean }>('skillswap_reset_password_with_security', {
+        p_username: uCheck.normalized,
+        p_security_answer: normAnswer,
+        p_new_password: pass1,
+      });
+
+      if (rpc.notFound) {
+        res.status(503).json({
+          error: 'Password reset RPC is not installed in Supabase yet. Please run the updated supabase/schema.sql script.',
+        });
+        return;
+      }
+      if (rpc.error) {
+        res.status(400).json({ error: rpc.error });
+        return;
+      }
+      res.json({ ok: true });
+      return;
+    }
+
+    const record = localStore.accountsByUsername.get(uCheck.normalized);
+    if (!record) {
+      res.status(404).json({ error: 'Account not found.' });
+      return;
+    }
+    if (!record.securityQuestion || !record.securityAnswerHash) {
+      res.status(400).json({ error: 'This account does not have a security question configured.' });
+      return;
+    }
+    if (!verifyPasswordScrypt(normAnswer, record.securityAnswerHash)) {
+      res.status(401).json({ error: 'Incorrect security answer. Please try again.' });
+      return;
+    }
+
+    record.passwordHash = hashPasswordScrypt(pass1);
+    res.json({ ok: true });
+  });
+
   app.post('/api/auth/signup', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const ip = req.ip || 'unknown';
@@ -639,7 +816,14 @@ async function startServer() {
       return;
     }
 
-    const { username, password, confirmPassword, displayName } = req.body ?? {};
+    const {
+      username,
+      password,
+      confirmPassword,
+      displayName,
+      securityQuestion,
+      securityAnswer,
+    } = req.body ?? {};
     const uCheck = validateUsernameServer(username);
     if (!uCheck.valid) {
       res.status(400).json({ error: uCheck.error });
@@ -656,17 +840,32 @@ async function startServer() {
       return;
     }
     const cleanDisplay = String(displayName ?? '').trim().slice(0, 50) || uCheck.normalized;
+    const cleanQuestion = String(securityQuestion ?? '').trim().slice(0, 160);
+    const normAnswer = normalizeSecurityAnswerServer(securityAnswer);
 
     const sbStatus = await probeSupabaseStatus();
     if (sbStatus.configured && sbStatus.authSchemaReady) {
-      const rpc = await callSupabaseRpc<{
+      let rpc = await callSupabaseRpc<{
         session_token: string;
         profile: Record<string, unknown>;
       }>('skillswap_register_user', {
         p_username: uCheck.normalized,
         p_password: pass1,
         p_display_name: cleanDisplay,
+        p_security_question: cleanQuestion || null,
+        p_security_answer: normAnswer.length >= 2 ? normAnswer : null,
       });
+
+      if (rpc.notFound) {
+        rpc = await callSupabaseRpc<{
+          session_token: string;
+          profile: Record<string, unknown>;
+        }>('skillswap_register_user', {
+          p_username: uCheck.normalized,
+          p_password: pass1,
+          p_display_name: cleanDisplay,
+        });
+      }
 
       if (rpc.error || !rpc.data) {
         res.status(400).json({ error: rpc.error || 'Could not create account.' });
@@ -707,6 +906,8 @@ async function startServer() {
       id: profileId,
       username: uCheck.normalized,
       passwordHash: hashPasswordScrypt(pass1),
+      securityQuestion: cleanQuestion || undefined,
+      securityAnswerHash: normAnswer.length >= 2 ? hashPasswordScrypt(normAnswer) : undefined,
       profile,
     });
     localStore.profilesById.set(profileId, profile);
@@ -1373,9 +1574,75 @@ Return strict JSON matching this schema:
 
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
+    // Serve a WebSocket-free /@vite/client shim in dev middleware mode because HMR
+    // is disabled behind the Cloud Run proxy and Vite 8's default client still
+    // attempts a wss://...:24678 connection that fails with "WebSocket closed without opened."
+    app.get('/@vite/client', (_req, res) => {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(`
+const sheetsMap = new Map();
+const linkSheetsMap = new Map();
+if ("document" in globalThis) {
+  document.querySelectorAll("style[data-vite-dev-id]").forEach((el) => {
+    sheetsMap.set(el.getAttribute("data-vite-dev-id"), el);
+  });
+  document.querySelectorAll('link[rel="stylesheet"][data-vite-dev-id]').forEach((el) => {
+    linkSheetsMap.set(el.getAttribute("data-vite-dev-id"), el);
+  });
+}
+export function updateStyle(id, content) {
+  if (linkSheetsMap.has(id)) return;
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement("style");
+    style.setAttribute("type", "text/css");
+    style.setAttribute("data-vite-dev-id", id);
+    style.textContent = content;
+    document.head.appendChild(style);
+    sheetsMap.set(id, style);
+  } else if (style.textContent !== content) {
+    style.textContent = content;
+  }
+}
+export function removeStyle(id) {
+  if (linkSheetsMap.has(id)) {
+    document.querySelectorAll(\`link[rel="stylesheet"][data-vite-dev-id="\${CSS.escape(id)}"]\`).forEach((el) => el.remove());
+    linkSheetsMap.delete(id);
+  }
+  const style = sheetsMap.get(id);
+  if (style) {
+    style.remove();
+    sheetsMap.delete(id);
+  }
+}
+export function createHotContext() {
+  return {
+    data: {},
+    accept() {},
+    acceptExports() {},
+    dispose() {},
+    prune() {},
+    decline() {},
+    invalidate() {},
+    on() {},
+    off() {},
+    send() {},
+  };
+}
+export function injectQuery(url, queryToInject) {
+  if (url[0] !== "." && url[0] !== "/") return url;
+  const pathname = url.replace(/[?#].*$/, "");
+  const { search, hash } = new URL(url, "http://vite.dev");
+  return \`\${pathname}?\${queryToInject}\${search ? "&" + search.slice(1) : ""}\${hash || ""}\`;
+}
+export class ErrorOverlay extends HTMLElement {}
+`);
+    });
+
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false, ws: false },
       appType: 'spa',
     });
     app.use(vite.middlewares);

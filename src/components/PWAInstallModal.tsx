@@ -1,5 +1,6 @@
-import { ArrowLeftRight, CheckCircle2, Download, Globe, Share, Smartphone, X } from 'lucide-react';
+import { CheckCircle2, Download, Globe, Share, Smartphone, X } from 'lucide-react';
 import { useState } from 'react';
+import { BrandLogo } from './BrandLogo';
 
 interface PWAInstallModalProps {
   mode: 'welcome' | 'guide';
@@ -51,9 +52,7 @@ export function PWAInstallModal({
       <div className="w-full max-w-md rounded-3xl border border-white/15 bg-[#121833] p-6 shadow-2xl space-y-5">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-600 to-indigo-600 shadow-md shadow-violet-950/50">
-              <ArrowLeftRight className="h-6 w-6 text-white" />
-            </div>
+            <BrandLogo size="lg" />
             <div>
               <h2
                 id="pwa-install-modal-title"
